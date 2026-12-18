@@ -47,6 +47,7 @@ def build_group_router(db: Database, moderation: ModerationService) -> Router:
     @router.message(Command("setrules"))
     async def setrules(message: Message, bot: Bot):
         if not await moderation.is_admin(bot, message.chat.id, message.from_user.id): return
+        await db.setting(message.chat.id)
         value = (message.text or "").partition(" ")[2].strip()
         await db.execute("UPDATE chat_settings SET rules=? WHERE chat_id=?", (value, message.chat.id))
         await message.answer("Rules updated.")
@@ -54,6 +55,7 @@ def build_group_router(db: Database, moderation: ModerationService) -> Router:
     @router.message(Command("locklinks"))
     async def locklinks(message: Message, bot: Bot):
         if not await moderation.is_admin(bot, message.chat.id, message.from_user.id): return
+        await db.setting(message.chat.id)
         value = (message.text or "").partition(" ")[2].strip().lower()
         if value not in {"on","off"}: return await message.answer("Usage: /locklinks on|off")
         await db.execute("UPDATE chat_settings SET links_enabled=? WHERE chat_id=?", (int(value=="on"),message.chat.id))
@@ -62,6 +64,7 @@ def build_group_router(db: Database, moderation: ModerationService) -> Router:
     @router.message(Command("antiflood"))
     async def antiflood(message: Message, bot: Bot):
         if not await moderation.is_admin(bot, message.chat.id, message.from_user.id): return
+        await db.setting(message.chat.id)
         value = (message.text or "").partition(" ")[2].strip().lower()
         if value not in {"on","off"}: return await message.answer("Usage: /antiflood on|off")
         await db.execute("UPDATE chat_settings SET antiflood_enabled=? WHERE chat_id=?", (int(value=="on"),message.chat.id))
