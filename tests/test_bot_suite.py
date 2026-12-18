@@ -31,6 +31,23 @@ async def test_database_schema_and_integrity(tmp_path):
     db=Database(str(tmp_path/"test.sqlite3"))
     await db.connect()
     await db.setting(-100123)
+    story_id = await db.execute("INSERT INTO stories(title) VALUES(?)", ("Test Story",))
+    await db.execute(
+        "INSERT INTO story_episodes(story_id,episode_number,title,telegram_file_id) VALUES(?,?,?,?)",
+        (story_id, 1, "Episode 1", "telegram-file-id"),
+    )
+    episode = await db.fetchone(
+        "SELECT e.episode_number,e.telegram_file_id,s.title FROM story_episodes e JOIN stories s ON s.id=e.story_id WHERE e.story_id=?",
+        (story_id,),
+    )
+    assert episode["title"] == "Test Story"
+    assert episode["episode_number"] == 1
+    assert episode["telegram_file_id"] == "telegram-file-id"
+    with pytest.raises(Exception):
+        await db.execute(
+            "INSERT INTO story_episodes(story_id,episode_number,title,telegram_file_id) VALUES(?,?,?,?)",
+            (story_id, 1, "Duplicate", "duplicate-file-id"),
+        )
     row=await db.fetchone("SELECT chat_id,duplicate_enabled,antiscam_enabled FROM chat_settings WHERE chat_id=?",(-100123,))
     assert row["chat_id"]==-100123
     assert row["duplicate_enabled"]==1
