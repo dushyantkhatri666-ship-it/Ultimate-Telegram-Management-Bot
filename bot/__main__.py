@@ -38,7 +38,7 @@ async def main():
         BotCommand(command="stories",description="Search story audio library"),
         BotCommand(command="storyhelp",description="Story Library help"),
         BotCommand(command="myid",description="Check Telegram ID and owner access"),
-        BotCommand(command="importstory",description="Owner: import public Pocket FM story details"),
+        BotCommand(command="story",description="Owner: add/import a story"),
         BotCommand(command="addstory",description="Owner: add a story"),
         BotCommand(command="addepisode",description="Owner: add an audio episode"),
         BotCommand(command="setcover",description="Owner: set story cover photo"),
