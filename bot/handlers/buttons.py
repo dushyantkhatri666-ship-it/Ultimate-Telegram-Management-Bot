@@ -1,13 +1,16 @@
 from __future__ import annotations
 import re
+import asyncio
+from html import escape
 from aiogram import Router, F, Bot
 from aiogram.filters import Command
 from aiogram.types import Message, InlineKeyboardMarkup, InlineKeyboardButton
 from bot.db import Database
 from bot.config import Settings
 
-URL_RE = re.compile(r"https?://[^\s<>\x22\x27]+", re.IGNORECASE)
+URL_RE = re.compile(r"https?://[^\\s<>\\x22\\x27]+", re.IGNORECASE)
 DEFAULT_BUTTON_LABEL = "Play Now"
+BULK_LIMIT = 500
 
 
 def extract_url(message: Message) -> str | None:
@@ -56,7 +59,7 @@ def build_button_router(db: Database, settings: Settings) -> Router:
         if len(label) > 64:
             return await message.answer("बटन का नाम 64 अक्षरों से छोटा रखें।")
         await set_setting("button_label", label)
-        await message.answer(f"✅ बटन का नाम सेव हो गया: <b>{label}</b>")
+        await message.answer(f"✅ बटन का नाम सेव हो गया: <b>{escape(label)}</b>")
 
     @router.message(Command("buttonauto"))
     async def button_auto(message: Message):
@@ -65,9 +68,78 @@ def build_button_router(db: Database, settings: Settings) -> Router:
         value = (message.text or "").partition(" ")[2].strip().lower()
         if value not in {"on", "off"}:
             current = await get_setting("button_auto", "on")
-            return await message.answer(f"Auto Button Maker: <b>{current.upper()}</b>\nइसे बदलने के लिए /buttonauto on या /buttonauto off")
+            return await message.answer(f"Auto Button Maker: <b>{current.upper()}</b>\\nइसे बदलने के लिए /buttonauto on या /buttonauto off")
         await set_setting("button_auto", value)
         await message.answer(f"✅ नए चैनल पोस्ट के लिए Auto Button Maker {value.upper()} कर दिया।")
+
+    # Forward old channel posts to the bot in one or more batches. They are queued,
+    # not edited yet, so the owner can review the count before starting bulk mode.
+    @router.message(F.forward_origin)
+    async def collect_forwarded_posts(message: Message):
+        if not await is_owner(message):
+            return
+        origin = message.forward_origin
+        if getattr(origin, "type", None) != "channel":
+            return
+        url = extract_url(message)
+        if not url:
+            return
+        await db.execute(
+            """INSERT OR IGNORE INTO button_queue(source_chat_id,source_message_id,url)
+               VALUES(?,?,?)""",
+            (origin.chat.id, origin.message_id, url),
+        )
+
+    @router.message(Command("buttonqueue"))
+    async def button_queue_status(message: Message):
+        if not await is_owner(message):
+            return
+        row = await db.fetchone("SELECT COUNT(*) AS n FROM button_queue")
+        count = int(row["n"])
+        await message.answer(
+            f"📥 Bulk Button Queue में <b>{count}</b> पोस्ट हैं।\\n"
+            "सभी पर बटन लगाने के लिए /buttonizeall भेजें।"
+        )
+
+    @router.message(Command("buttonclear"))
+    async def clear_button_queue(message: Message):
+        if not await is_owner(message):
+            return
+        await db.execute("DELETE FROM button_queue")
+        await message.answer("🧹 Bulk Button Queue खाली कर दी गई। चैनल की पोस्ट नहीं हटाई गईं।")
+
+    @router.message(Command("buttonizeall"))
+    async def buttonize_all(message: Message, bot: Bot):
+        if not await is_owner(message):
+            return
+        rows = await db.fetchall(
+            "SELECT id,source_chat_id,source_message_id,url FROM button_queue ORDER BY id LIMIT ?",
+            (BULK_LIMIT,),
+        )
+        if not rows:
+            return await message.answer("📭 Queue खाली है। पहले चैनल की पुरानी पोस्ट bot को forward करो।")
+        label = await get_setting("button_label", DEFAULT_BUTTON_LABEL)
+        success = 0
+        failed = 0
+        for row in rows:
+            try:
+                await apply_button(
+                    bot, int(row["source_chat_id"]), int(row["source_message_id"]),
+                    str(row["url"]), label,
+                )
+                await db.execute("DELETE FROM button_queue WHERE id=?", (row["id"],))
+                success += 1
+            except Exception:
+                failed += 1
+            await asyncio.sleep(0.05)
+        remaining = await db.fetchone("SELECT COUNT(*) AS n FROM button_queue")
+        await message.answer(
+            f"✅ Bulk काम पूरा।\\n"
+            f"सफल: <b>{success}</b> पोस्ट\\n"
+            f"असफल: <b>{failed}</b> पोस्ट\\n"
+            f"Queue में बाकी: <b>{int(remaining['n'])}</b> पोस्ट\\n"
+            "असफल पोस्ट Queue में रखी हैं; permission ठीक करके /buttonizeall दोबारा भेज सकते हो।"
+        )
 
     @router.message(Command("buttonize"))
     async def buttonize_forwarded(message: Message, bot: Bot):
@@ -88,10 +160,10 @@ def build_button_router(db: Database, settings: Settings) -> Router:
         except Exception as exc:
             return await message.answer(
                 "❌ मूल चैनल पोस्ट पर बटन नहीं लग पाया। Bot को उस चैनल में admin बनाकर "
-                "Edit Messages permission दो।\n"
+                "Edit Messages permission दो。\\n"
                 f"<code>{type(exc).__name__}</code>"
             )
-        await message.answer(f"✅ पुरानी पोस्ट पर <b>{label}</b> बटन लगा दिया।")
+        await message.answer(f"✅ पुरानी पोस्ट पर <b>{escape(label)}</b> बटन लगा दिया।")
 
     @router.channel_post()
     async def auto_button_new_channel_post(message: Message, bot: Bot):
