@@ -12,7 +12,21 @@ def build_admin_router(db: Database, moderation: ModerationService, backup: Back
     router=Router(name="admin-tools")
 
     async def admin_ok(message: Message, bot: Bot) -> bool:
-        return bool(message.from_user and await moderation.is_admin(bot,message.chat.id,message.from_user.id))
+        if message.from_user and await moderation.is_admin(bot,message.chat.id,message.from_user.id):
+            return True
+        await message.answer("⛔ यह command केवल इस group के admins चला सकते हैं।")
+        return False
+
+    async def owner_ok(message: Message) -> bool:
+        if message.from_user and message.from_user.id in settings.owner_ids:
+            return True
+        uid = message.from_user.id if message.from_user else "unknown"
+        await message.answer(
+            "⛔ Owner access नहीं मिला।\\n"
+            f"तुम्हारा Telegram ID: <code>{uid}</code>\\n"
+            "Railway → Variables → OWNER_IDS में यही numeric ID डालकर redeploy करो।"
+        )
+        return False
 
     def target_id(message: Message):
         if message.reply_to_message and message.reply_to_message.from_user:
@@ -81,15 +95,18 @@ def build_admin_router(db: Database, moderation: ModerationService, backup: Back
 
     @router.message(Command("backup"))
     async def create_backup(message: Message):
-        if not message.from_user or message.from_user.id not in settings.owner_ids:
+        if not await owner_ok(message):
             return
-        path=await backup.create()
-        await message.answer(f"Database backup created: {path.name}")
+        try:
+            path=await backup.create()
+            await message.answer(f"✅ Database backup created: {path.name}")
+        except Exception as exc:
+            await message.answer(f"❌ Backup failed: {exc}")
 
 
     @router.message(Command("broadcast"))
     async def broadcast(message: Message, bot: Bot):
-        if not message.from_user or message.from_user.id not in settings.owner_ids:
+        if not await owner_ok(message):
             return
         text=(message.text or "").partition(" ")[2].strip()
         if not text: return await message.answer("Usage: /broadcast announcement text")
@@ -104,9 +121,23 @@ def build_admin_router(db: Database, moderation: ModerationService, backup: Back
                 failed+=1
         await message.answer(f"Broadcast finished. Sent: {sent}; failed: {failed}.")
 
+    @router.message(Command("ownerhelp"))
+    async def owner_help(message: Message):
+        if not await owner_ok(message):
+            return
+        await message.answer(
+            "👑 <b>OWNER CONTROL</b>\\n\\n"
+            "• /botstatus — bot/database status\\n"
+            "• /backup — create a database backup\\n"
+            "• /broadcast MESSAGE — broadcast to saved groups\\n"
+            "• /addstory TITLE — create a story\\n"
+            "• /addepisode STORY_ID NUMBER TITLE — reply to an audio/voice/document\\n"
+            "• /myid — verify owner configuration"
+        )
+
     @router.message(Command("botstatus"))
     async def bot_status(message: Message):
-        if not message.from_user or message.from_user.id not in settings.owner_ids:
+        if not await owner_ok(message):
             return
         groups=await db.fetchone("SELECT COUNT(*) AS n FROM chat_settings")
         reports=await db.fetchone("SELECT COUNT(*) AS n FROM reports WHERE status='open'")
