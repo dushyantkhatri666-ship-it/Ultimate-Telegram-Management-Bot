@@ -200,9 +200,9 @@ def build_story_router(db: Database, settings: Settings) -> Router:
             f"⭐ रेटिंग: <b>{escape(rating or 'मैन्युअल जानकारी बाकी')}</b>\n"
             "ℹ️ Pocket FM की जानकारी आधिकारिक पेज पर जाँचें।"
         )
+        # Keep only the original channel/play link button.
         keyboard = InlineKeyboardMarkup(inline_keyboard=[
             [InlineKeyboardButton(text="▶️ Play Story", url=play_url)],
-            [InlineKeyboardButton(text="🔎 Pocket FM पर खोजें", url="https://pocketfm.com/search")],
         ])
         try:
             await bot.edit_message_caption(
@@ -224,9 +224,9 @@ def build_story_router(db: Database, settings: Settings) -> Router:
                     parse_mode="HTML",
                 )
             await message.answer(
-                "✅ वही पुरानी फोटो रखी है। तुम्हारा चैनल लिंक Play Story बटन में है। "
-                "Pocket FM के लिए आधिकारिक Search बटन जोड़ा है। विवरण/एपिसोड की संख्या गलत न हो, "
-                "इसलिए उन्हें अपने-आप scrape नहीं किया; चाहो तो ऊपर दिए format में सही जानकारी भेजो।"
+                "✅ कार्ड अपडेट हो गया। वही पुरानी फोटो और तुम्हारा मूल चैनल लिंक रखा है। "
+                "Pocket FM Search बटन हटा दिया गया है। Genre, एपिसोड, स्थिति, रेटिंग और हिंदी विवरण "
+                "सही जानकारी मिलने पर ही जोड़े जाएँगे; बिना पुष्टि के कोई गलत आँकड़ा नहीं दिखाया जाएगा।"
             )
         except Exception as exc:
             await message.answer(
@@ -392,5 +392,5 @@ def build_story_router(db: Database, settings: Settings) -> Router:
 
     @router.message(Command("storyhelp"))
     async def storyhelp(message: Message):
-        await message.answer("📚 <b>STORY LIBRARY</b>\\n/stories — कहानियाँ और एपिसोड देखें।\\nOwner: /story नाम, लिंक, या नाम | लिंक — स्टोरी जोड़ें/जानकारी लाएँ।\\nOwner: /addstory नाम | विवरण\\nOwner: फोटो पर reply /setcover ID\\nOwner: ऑडियो पर reply /addepisode ID NUMBER नाम\\nOwner: /editstory ID नया नाम | विवरण\\nOwner: /delstory ID — पूरी स्टोरी हटाएँ\\nOwner: /delep ID NUMBER — एक एपिसोड हटाएँ।\\nकेवल वही सामग्री अपलोड करें जिसे साझा करने का अधिकार हो।\\nOwner: चैनल की फोटो+Pocket FM लिंक वाली पोस्ट Forward करके Reply में /storycard — उसी फोटो का caption अपडेट करें।")
+        await message.answer("📚 <b>STORY LIBRARY</b>\\n/stories — कहानियाँ और एपिसोड देखें।\\nOwner: /story नाम | Pocket FM लिंक | विवरण — स्टोरी जोड़ें/अपडेट करें।\\nOwner: /addstory नाम | विवरण\\nOwner: फोटो पर reply /setcover ID\\nOwner: ऑडियो पर reply /addepisode ID NUMBER नाम\\nOwner: /editstory ID नया नाम | विवरण\\nOwner: /delstory ID — पूरी स्टोरी हटाएँ\\nOwner: /delep ID NUMBER — एक एपिसोड हटाएँ।\\nकेवल वही सामग्री अपलोड करें जिसे साझा करने का अधिकार हो।\\nOwner: चैनल की फोटो वाली पोस्ट Forward करके Reply में /storycard — मूल फोटो और चैनल लिंक रखते हुए कार्ड अपडेट करें। वैकल्पिक विवरण: /storycard Genre | Episodes | Status | Rating | हिंदी विवरण।")
     return router
