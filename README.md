@@ -10,7 +10,7 @@ A modular, AI-free Telegram group and channel management bot built with Python, 
 - Persistent group settings, moderation logs, reports, user notes and scheduled posts.
 - FastAPI dashboard with signed-cookie login, health, group overview, admin logs and authenticated database backup endpoints.
 - English/Hindi message catalog, Docker support and tests.
-- Integrated Story Library: search story titles, browse numbered episodes, and deliver owner-uploaded Telegram audio/voice/document files using Telegram file IDs.
+- Integrated Story Library: import public Pocket FM story title/description/cover metadata when exposed by the public page, search stories, browse numbered episodes, and deliver owner-uploaded Telegram audio/voice/document files using Telegram file IDs.
 
 Some planned Ultimate features are not implemented yet: PostgreSQL backend, RSS/YouTube feeds, a complete channel publishing/management UI, full dashboard-based settings editing, backup restore workflow, multi-group broadcast, birthday automation, member inactivity reports and full appeal review UI. Anti-scam detection currently uses URL heuristics and a small known-shortener list; it is not a threat-intelligence service. CAPTCHA answers are held in memory, so pending verification challenges are lost on bot restart. These limitations are stated explicitly rather than represented as finished features.
 
@@ -66,12 +66,13 @@ Add the bot to your group and promote it with only the permissions it needs: del
 - `/report reason`, `/stats`
 
 Story Library commands:
+- Owner: `/importstory https://www.pocketfm.com/...` — try to import the public story title, description and cover metadata. Availability depends on what Pocket FM exposes in its public page; manual editing/cover upload remains available.
 - `/stories [keyword]` — browse or search the authorized audio library.
 - `/storyhelp` — show Story Library help.
 - Owner only: `/addstory Story title` — create a story entry.
 - Owner only: reply to an audio, voice, or document message with `/addepisode STORY_ID EPISODE_NUMBER Episode title` — add an episode.
 
-Only upload audio you own or are licensed to distribute. This feature does not fetch, unlock, rip, or redistribute protected Pocket FM or other subscription content. Users should start the bot in private chat before requesting an episode so Telegram allows delivery.
+Only upload audio you own or are licensed to distribute. This feature does not fetch, unlock, rip, or redistribute protected Pocket FM or other subscription content. The Pocket FM import reads only publicly exposed page metadata; episode audio must be uploaded by the owner and must be owned or licensed for distribution. Users should start the bot in private chat before requesting an episode so Telegram allows delivery.
 
 For moderation commands, reply to the target user's message to avoid ambiguous username resolution.
 
