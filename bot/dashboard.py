@@ -25,7 +25,7 @@ def create_dashboard(settings: Settings, db: Database, backup: BackupService | N
 
     @app.get("/login", response_class=HTMLResponse)
     async def login_page():
-        return HTMLResponse(LOGIN_HTML)
+        return HTMLResponse(LOGIN_HTML.replace("{{ERROR}}", ""))
 
     @app.post("/login")
     async def login(username: str = Form(...), password: str = Form(...)):
