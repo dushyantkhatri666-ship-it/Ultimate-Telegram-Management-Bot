@@ -13,6 +13,7 @@ from bot.services.scheduler import SchedulerService
 from bot.handlers.group import build_group_router
 from bot.handlers.admin import build_admin_router
 from bot.handlers.story import build_story_router
+from bot.handlers.buttons import build_button_router
 from bot.dashboard import create_dashboard
 
 async def main():
@@ -28,6 +29,7 @@ async def main():
     scheduler=SchedulerService(db)
     dp.include_router(build_admin_router(db,moderation,backup,settings))
     dp.include_router(build_story_router(db,settings))
+    dp.include_router(build_button_router(db,settings))
     dp.include_router(build_group_router(db,moderation))
     await bot.set_my_commands([
         BotCommand(command="start",description="Start / help"),
