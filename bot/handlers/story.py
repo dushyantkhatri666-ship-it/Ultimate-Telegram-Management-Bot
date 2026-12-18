@@ -110,7 +110,7 @@ def build_story_router(db: Database, settings: Settings) -> Router:
     async def translate_description_to_hindi(client: httpx.AsyncClient, description: str) -> str:
         if not description:
             return ""
-        if re.search(r"[\\u0900-\\u097F]", description):
+        if re.search(r"[\u0900-\u097F]", description):
             return description
         try:
             response = await client.get(
@@ -172,7 +172,7 @@ def build_story_router(db: Database, settings: Settings) -> Router:
             visible = " ".join(parser.visible_text)
             description = (parser.meta.get("og:description") or parser.meta.get("twitter:description") or "").strip()
             if not description:
-                age_index = re.search(r"Age Rating\\s+(?:Loading\\s*)?", visible, flags=re.I)
+                age_index = re.search(r"Age Rating\s+(?:Loading\s*)?", visible, flags=re.I)
                 if age_index:
                     remaining = visible[age_index.end():]
                     description = re.split(r"Show Team|Original Author", remaining, maxsplit=1, flags=re.I)[0].strip()
@@ -183,12 +183,12 @@ def build_story_router(db: Database, settings: Settings) -> Router:
             cover = parser.meta.get("og:image") or parser.meta.get("twitter:image") or ""
             if not cover:
                 cover = next((image for image in parser.image_urls if image.startswith("https://")), "")
-            genre_match = re.search(r"Genre\\s+([A-Za-z]+)", visible, flags=re.I)
-            episodes_match = re.search(r"\\b([\\d,]+)\\s+episodes\\b", visible, flags=re.I)
+            genre_match = re.search(r"Genre\s+([A-Za-z]+)", visible, flags=re.I)
+            episodes_match = re.search(r"\b([\d,]+)\s+episodes\b", visible, flags=re.I)
             genre = genre_match.group(1).strip() if genre_match else ""
             total_episodes = int(episodes_match.group(1).replace(",", "")) if episodes_match else None
-            status = "Completed" if re.search(r"\\bCompleted\\b", visible, flags=re.I) else ("Ongoing" if re.search(r"\\bOngoing\\b", visible, flags=re.I) else "")
-            language_match = re.search(r"Language\\s+([A-Za-z][A-Za-z -]{1,30})", visible, flags=re.I)
+            status = "Completed" if re.search(r"\bCompleted\b", visible, flags=re.I) else ("Ongoing" if re.search(r"\bOngoing\b", visible, flags=re.I) else "")
+            language_match = re.search(r"Language\s+([A-Za-z][A-Za-z -]{1,30})", visible, flags=re.I)
             language = language_match.group(1).strip() if language_match else ""
             if not title:
                 return await message.answer("इस लिंक से स्टोरी का नाम नहीं मिला। नाम लिखकर फिर कोशिश करो।")
