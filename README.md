@@ -26,6 +26,26 @@ Some planned Ultimate features are not implemented yet: PostgreSQL backend, RSS/
    ```
 4. Open the dashboard at `http://localhost:8080`.
 
+## Railway deployment (persistent hosted bot)
+
+1. Sign in to Railway and create a new project from this GitHub repository. The included `railway.json` selects the Dockerfile and restarts the bot after failures.
+2. Add a Railway Volume and mount it at `/app/data`. This is important: without persistent storage, the SQLite database and story catalogue can be lost when the service is replaced.
+3. Add these service variables in Railway (never commit real secrets):
+   - `BOT_TOKEN`: token from @BotFather.
+   - `OWNER_IDS`: your numeric Telegram user ID (comma-separated if there are multiple owners). You can obtain it from a trusted Telegram ID bot before first launch.
+   - `DATABASE_PATH=/app/data/bot.sqlite3`
+   - `DASHBOARD_HOST=0.0.0.0`
+   - `DASHBOARD_COOKIE_SECURE=true`
+   - `DASHBOARD_USERNAME`: choose a private username.
+   - `DASHBOARD_PASSWORD`: choose a long, unique password.
+   - `DASHBOARD_SECRET`: generate a random secret of at least 24 characters.
+   - `DEFAULT_LANGUAGE=hi` (or `en`).
+   Railway provides `PORT` automatically; the app uses it for the dashboard.
+4. Deploy, then open the generated HTTPS domain and sign in to the dashboard. The Telegram bot itself starts polling automatically.
+5. Add the bot to your group and grant only the admin permissions required by the moderation features. Start a private chat with the bot before using Story Library playback.
+
+Railway account creation, any required billing/plan choice, adding the volume, entering private environment variables and approving deployment must be done by the account owner. Do not send the bot token or dashboard password in this chat. Hosting availability and price depend on Railway's current plan; this repository does not make the service live by itself.
+
 ## Docker
 ```bash
 cp .env.example .env
