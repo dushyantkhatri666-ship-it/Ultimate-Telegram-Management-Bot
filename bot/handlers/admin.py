@@ -1,5 +1,5 @@
 from __future__ import annotations
-from datetime import datetime
+from datetime import datetime, timezone
 from aiogram import Router, Bot
 from aiogram.filters import Command
 from aiogram.types import Message
@@ -76,7 +76,7 @@ def build_admin_router(db: Database, moderation: ModerationService, backup: Back
             if dt.tzinfo is None: raise ValueError("Timezone required")
         except ValueError:
             return await message.answer("Use ISO 8601 date/time with timezone, e.g. 2026-12-31T18:30:00+00:00")
-        await db.execute("INSERT INTO scheduled_posts(chat_id,text,send_at) VALUES(?,?,?)",(message.chat.id,parts[2],dt.astimezone().isoformat()))
+        await db.execute("INSERT INTO scheduled_posts(chat_id,text,send_at) VALUES(?,?,?)",(message.chat.id,parts[2],dt.astimezone(timezone.utc).isoformat()))
         await message.answer("Post scheduled. Keep the bot online until it is sent.")
 
     @router.message(Command("backup"))
