@@ -224,6 +224,7 @@ def build_story_router(db: Database, settings: Settings) -> Router:
         source_caption = source.caption or ""
         urls = re.findall(r"https?://[^\s<>]+", source_caption)
         urls.extend(entity.url for entity in (source.caption_entities or []) if getattr(entity, "url", None))
+        urls.extend(entity.url for entity in (source.caption_entities or []) if getattr(entity, "url", None))
         urls = [u.rstrip(".,;!?)\]") for u in urls]
         story_url = next((u for u in urls if urlparse(u).hostname in ("pocketfm.com", "www.pocketfm.com")), "")
         if not story_url:
@@ -456,5 +457,5 @@ def build_story_router(db: Database, settings: Settings) -> Router:
 
     @router.message(Command("storyhelp"))
     async def storyhelp(message: Message):
-        await message.answer("📚 <b>STORY LIBRARY</b>\\n/stories — कहानियाँ और एपिसोड देखें।\\nOwner: /story नाम, लिंक, या नाम | लिंक — स्टोरी जोड़ें/जानकारी लाएँ।\\nOwner: /addstory नाम | विवरण\\nOwner: फोटो पर reply /setcover ID\\nOwner: ऑडियो पर reply /addepisode ID NUMBER नाम\\nOwner: /editstory ID नया नाम | विवरण\\nOwner: /delstory ID — पूरी स्टोरी हटाएँ\\nOwner: /delep ID NUMBER — एक एपिसोड हटाएँ।\\nकेवल वही सामग्री अपलोड करें जिसे साझा करने का अधिकार हो।")
+        await message.answer("📚 <b>STORY LIBRARY</b>\\n/stories — कहानियाँ और एपिसोड देखें।\\nOwner: /story नाम, लिंक, या नाम | लिंक — स्टोरी जोड़ें/जानकारी लाएँ।\\nOwner: /addstory नाम | विवरण\\nOwner: फोटो पर reply /setcover ID\\nOwner: ऑडियो पर reply /addepisode ID NUMBER नाम\\nOwner: /editstory ID नया नाम | विवरण\\nOwner: /delstory ID — पूरी स्टोरी हटाएँ\\nOwner: /delep ID NUMBER — एक एपिसोड हटाएँ।\\nकेवल वही सामग्री अपलोड करें जिसे साझा करने का अधिकार हो।\\nOwner: चैनल की फोटो+Pocket FM लिंक वाली पोस्ट Forward करके Reply में /storycard — उसी फोटो का caption अपडेट करें।")
     return router
