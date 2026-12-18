@@ -37,6 +37,13 @@ async def main():
         BotCommand(command="report",description="Report an issue"),
         BotCommand(command="stories",description="Search story audio library"),
         BotCommand(command="storyhelp",description="Story Library help"),
+        BotCommand(command="myid",description="Check Telegram ID and owner access"),
+        BotCommand(command="addstory",description="Owner: add a story"),
+        BotCommand(command="addepisode",description="Owner: add an audio episode"),
+        BotCommand(command="ownerhelp",description="Owner tools and help"),
+        BotCommand(command="botstatus",description="Owner: bot status"),
+        BotCommand(command="backup",description="Owner: create backup"),
+        BotCommand(command="broadcast",description="Owner: broadcast message"),
     ])
     import uvicorn
     app=create_dashboard(settings,db,backup)
