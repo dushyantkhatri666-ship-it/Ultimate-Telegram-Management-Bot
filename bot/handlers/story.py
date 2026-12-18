@@ -120,12 +120,12 @@ def build_story_router(db: Database, settings: Settings) -> Router:
             response.raise_for_status()
             payload = response.json()
             translated = payload.get("responseData", {}).get("translatedText", "")
-            if payload.get("responseStatus") == 200 and translated:
+            if str(payload.get("responseStatus")) == "200" and translated:
                 from html import unescape
                 return unescape(translated).strip()
         except Exception:
             pass
-        return description
+        return ""
 
     @router.message(Command("story"))
     async def story_command(message: Message):
@@ -176,11 +176,14 @@ def build_story_router(db: Database, settings: Settings) -> Router:
                 if age_index:
                     remaining = visible[age_index.end():]
                     description = re.split(r"Show Team|Original Author", remaining, maxsplit=1, flags=re.I)[0].strip()
+            original_description = description
             description = await translate_description_to_hindi(client, description[:4500])
+            if not description and original_description:
+                description = "हिंदी अनुवाद अभी उपलब्ध नहीं है। मूल विवरण Pocket FM लिंक पर देखें।"
             cover = parser.meta.get("og:image") or parser.meta.get("twitter:image") or ""
             if not cover:
                 cover = next((image for image in parser.image_urls if image.startswith("https://")), "")
-            genre_match = re.search(r"Genre\\s+([A-Za-z][A-Za-z /-]{1,35})", visible, flags=re.I)
+            genre_match = re.search(r"Genre\\s+([A-Za-z]+)", visible, flags=re.I)
             episodes_match = re.search(r"\\b([\\d,]+)\\s+episodes\\b", visible, flags=re.I)
             genre = genre_match.group(1).strip() if genre_match else ""
             total_episodes = int(episodes_match.group(1).replace(",", "")) if episodes_match else None
