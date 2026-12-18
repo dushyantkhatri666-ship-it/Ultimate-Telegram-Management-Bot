@@ -11,13 +11,21 @@ def build_group_router(db: Database, moderation: ModerationService) -> Router:
 
     @router.message(Command("start", "help"))
     async def help_cmd(message: Message):
-        await message.answer(
-            "Ultimate Telegram Management Bot\\n"
-            "/id – show IDs\\n/stats – group stats\\n/report reason\\n"
-            "Reply to a user's message with /warn, /mute [minutes], /ban or /kick.\\n"
-            "/locklinks on|off, /antiflood on|off, /setwelcome text, /setrules text\\n"
-            "/filter keyword reply, /stop keyword"
-        )
+        commands = [
+            "Ultimate Telegram Management Bot",
+            "/id /stats /rules /report /appeal",
+            "Reply to a user: /warn /warnings /mute [minutes] /unmute /ban /kick /tempban [minutes] /resetwarnings",
+            "/unban USER_ID /blacklist USER_ID /unblacklist USER_ID",
+            "/locklinks on|off /antiflood on|off /antiraid on|off /captcha on|off",
+            "/addword WORD /delword WORD /lockmedia on|off /lockstickers on|off /lockforwards on|off /antiduplicate on|off",
+            "/setwelcome TEXT /setrules TEXT /setlang en|hi",
+            "/filter WORD REPLY /stop WORD /autoreply WORD REPLY /delreply WORD",
+            "/setforward DESTINATION_CHAT_ID /removeforward DESTINATION_CHAT_ID",
+            "/joinrequests auto|manual /schedule ISO8601_WITH_TIMEZONE TEXT",
+            "/note (reply) TEXT /notes USER_ID /reports /resolve REPORT_ID",
+            "/purge (reply) /lockdown /unlockdown /pin (reply) /unpin (reply) /exportstats /backup",
+        ]
+        await message.answer("\\n".join(commands))
 
     @router.message(Command("id"))
     async def id_cmd(message: Message):
