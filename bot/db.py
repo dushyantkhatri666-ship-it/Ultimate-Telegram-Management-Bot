@@ -119,6 +119,10 @@ class Database:
         await self.conn.execute("PRAGMA foreign_keys = ON")
         await self.conn.executescript(SCHEMA)
         await self.conn.executescript(STORY_SCHEMA)
+        story_columns = await self.conn.execute("PRAGMA table_info(stories)")
+        existing_story_columns = {row["name"] for row in await story_columns.fetchall()}
+        if "cover_file_id" not in existing_story_columns:
+            await self.conn.execute("ALTER TABLE stories ADD COLUMN cover_file_id TEXT")
         columns = await self.conn.execute("PRAGMA table_info(chat_settings)")
         existing = {row["name"] for row in await columns.fetchall()}
         migrations = {
@@ -175,6 +179,7 @@ CREATE TABLE IF NOT EXISTS stories (
  id INTEGER PRIMARY KEY AUTOINCREMENT,
  title TEXT NOT NULL COLLATE NOCASE UNIQUE,
  description TEXT NOT NULL DEFAULT '',
+ cover_file_id TEXT,
  active INTEGER NOT NULL DEFAULT 1,
  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
