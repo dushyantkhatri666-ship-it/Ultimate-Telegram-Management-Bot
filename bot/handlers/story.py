@@ -1,5 +1,6 @@
 from __future__ import annotations
 from html.parser import HTMLParser
+from html import escape
 from urllib.parse import urlparse
 import re
 import httpx
@@ -157,7 +158,7 @@ def build_story_router(db: Database, settings: Settings) -> Router:
                 saved = await db.fetchone("SELECT id FROM stories WHERE title=?", (title,))
                 sid = saved["id"]
                 note = "नाम से स्टोरी एंट्री बना दी।"
-            return await message.answer(f"✅ {note}\\n📚 <b>{title}</b>\\nStory ID: <code>{sid}</code>\\nसिर्फ नाम से कवर/विवरण अपने-आप नहीं मिलते। अगर लिंक भेजोगे तो सार्वजनिक पेज से जानकारी लेने की कोशिश करूँगा।\\nऑडियो पर reply करके: <code>/addepisode {sid} 1 एपिसोड का नाम</code>")
+            return await message.answer(f"✅ {note}\\n📚 <b>{escape(title)}</b>\\nStory ID: <code>{sid}</code>\\nसिर्फ नाम से कवर/विवरण अपने-आप नहीं मिलते। अगर लिंक भेजोगे तो सार्वजनिक पेज से जानकारी लेने की कोशिश करूँगा।\\nऑडियो पर reply करके: <code>/addepisode {sid} 1 एपिसोड का नाम</code>")
         parsed = urlparse(url)
         if parsed.scheme != "https" or parsed.hostname not in ("pocketfm.com", "www.pocketfm.com"):
             return await message.answer("कृपया Pocket FM का https स्टोरी लिंक भेजें।")
@@ -222,8 +223,8 @@ def build_story_router(db: Database, settings: Settings) -> Router:
         if not source_chat or not source_message_id:
             return await message.answer("यह पोस्ट चैनल से Forward की हुई पहचान में नहीं आ रही। Telegram में Forward करें, Copy/Paste न करें।")
         source_caption = source.caption or ""
-        urls = re.findall(r"https?://[^\\s<>]+", source_caption)
-        urls = [u.rstrip(".,;!?)\\]") for u in urls]
+        urls = re.findall(r"https?://[^\s<>]+", source_caption)
+        urls = [u.rstrip(".,;!?)\]") for u in urls]
         story_url = next((u for u in urls if urlparse(u).hostname in ("pocketfm.com", "www.pocketfm.com")), "")
         if not story_url:
             return await message.answer("फोटो के नीचे Pocket FM लिंक नहीं मिला। पोस्ट में Pocket FM लिंक होना चाहिए।")
@@ -235,11 +236,11 @@ def build_story_router(db: Database, settings: Settings) -> Router:
             parser.feed(response.text[:3000000])
             visible = " ".join(parser.visible_text)
             page_title = parser.meta.get("og:title") or parser.meta.get("twitter:title") or " ".join(parser.title_text).strip()
-            page_title = re.sub(r"\\s*[|—-]\\s*(Audio Series|Pocket FM).*$", "", page_title, flags=re.I).strip()
+            page_title = re.sub(r"\s*[|—-]\s*(Audio Series|Pocket FM).*$", "", page_title, flags=re.I).strip()
             title = page_title or "Pocket FM Story"
             description = (parser.meta.get("og:description") or parser.meta.get("twitter:description") or "").strip()
             if not description:
-                age_index = re.search(r"Age Rating\\s+(?:Loading\\s*)?", visible, flags=re.I)
+                age_index = re.search(r"Age Rating\s+(?:Loading\s*)?", visible, flags=re.I)
                 if age_index:
                     description = re.split(r"Show Team|Original Author", visible[age_index.end():], maxsplit=1, flags=re.I)[0].strip()
             if not description:
@@ -251,12 +252,12 @@ def build_story_router(db: Database, settings: Settings) -> Router:
             else:
                 translation_note = ""
             cover = parser.meta.get("og:image") or parser.meta.get("twitter:image") or ""
-            genre_match = re.search(r"Genre\\s+([A-Za-z][A-Za-z &-]{1,35})", visible, flags=re.I)
-            episodes_match = re.search(r"([\\d,]+)\\s+episodes", visible, flags=re.I) or re.search(r"Total Episodes\\s+([\\d,]+)", visible, flags=re.I)
-            status = "Completed" if re.search(r"\\bCompleted\\b", visible, flags=re.I) else ("Ongoing" if re.search(r"\\bOngoing\\b", visible, flags=re.I) else "")
-            rating_match = re.search(r"Audience Rating\\s+([0-9.]+)", visible, flags=re.I)
-            plays_match = re.search(r"Plays\\s+([0-9.MK]+)", visible, flags=re.I)
-            author_match = re.search(r"Original Author\\s+(.+?)(?:\\s+Loading|$)", visible, flags=re.I)
+            genre_match = re.search(r"Genre\s+([A-Za-z][A-Za-z &-]{1,35})", visible, flags=re.I)
+            episodes_match = re.search(r"([\d,]+)\s+episodes", visible, flags=re.I) or re.search(r"Total Episodes\s+([\d,]+)", visible, flags=re.I)
+            status = "Completed" if re.search(r"\bCompleted\b", visible, flags=re.I) else ("Ongoing" if re.search(r"\bOngoing\b", visible, flags=re.I) else "")
+            rating_match = re.search(r"Audience Rating\s+([0-9.]+)", visible, flags=re.I)
+            plays_match = re.search(r"Plays\s+([0-9.MK]+)", visible, flags=re.I)
+            author_match = re.search(r"Original Author\s+(.+?)(?:\s+Loading|$)", visible, flags=re.I)
             genre = genre_match.group(1).strip() if genre_match else ""
             episodes = episodes_match.group(1) if episodes_match else ""
             rating = rating_match.group(1) if rating_match else ""
@@ -264,13 +265,13 @@ def build_story_router(db: Database, settings: Settings) -> Router:
             author = author_match.group(1).strip() if author_match else ""
             # Keep the original channel photo untouched; edit only its caption.
             card_caption = (
-                f"📚 <b>{title}</b>\\n"
-                f"🎭 Genre: <b>{genre or 'स्रोत पर उपलब्ध नहीं'}</b>\\n"
-                f"🎧 कुल एपिसोड: <b>{episodes or 'स्रोत पर उपलब्ध नहीं'}</b>\\n"
-                f"📌 स्थिति: <b>{status or 'स्रोत पर उपलब्ध नहीं'}</b>\\n"
-                f"⭐ रेटिंग: <b>{rating or 'उपलब्ध नहीं'}</b>\\n"
-                f"👁 Plays: <b>{plays or 'उपलब्ध नहीं'}</b>\\n"
-                f"✍️ लेखक: <b>{author or 'उपलब्ध नहीं'}</b>\\n"
+                f"📚 <b>{escape(title)}</b>\n"
+                f"🎭 Genre: <b>{escape(genre or 'स्रोत पर उपलब्ध नहीं')}</b>\n"
+                f"🎧 कुल एपिसोड: <b>{episodes or 'स्रोत पर उपलब्ध नहीं'}</b>\n"
+                f"📌 स्थिति: <b>{escape(status or 'स्रोत पर उपलब्ध नहीं')}</b>\n"
+                f"⭐ रेटिंग: <b>{rating or 'उपलब्ध नहीं'}</b>\n"
+                f"👁 Plays: <b>{plays or 'उपलब्ध नहीं'}</b>\n"
+                f"✍️ लेखक: <b>{escape(author or 'उपलब्ध नहीं')}</b>\n"
                 f"🔗 <a href=\"{story_url}\">Pocket FM पर सुनें</a>"
             )
             if len(card_caption) > 1024:
@@ -282,9 +283,9 @@ def build_story_router(db: Database, settings: Settings) -> Router:
                 parse_mode="HTML",
             )
             details = (
-                f"📝 <b>{title} — पूरी कहानी का विवरण</b>\\n\\n"
-                f"{hindi_description}{translation_note}\\n\\n"
-                f"🌐 भाषा: <b>पेज पर स्पष्ट नहीं</b>\\n"
+                f"📝 <b>{title} — पूरी कहानी का विवरण</b>\n\n"
+                f"{escape(hindi_description)}{escape(translation_note)}\n\n"
+                f"🌐 भाषा: <b>पेज पर स्पष्ट नहीं</b>\n"
                 f"📅 जानकारी Pocket FM के सार्वजनिक पेज से ली गई।"
             )
             # Telegram photo captions are limited to 1024 characters; send the full synopsis below it.
@@ -293,7 +294,7 @@ def build_story_router(db: Database, settings: Settings) -> Router:
         except Exception as exc:
             logging_error = str(exc)[:180]
             await message.answer(
-                "स्टोरी कार्ड अपडेट नहीं हो पाया। जाँचें कि बॉट चैनल का Admin है और उसे Edit Messages तथा Post Messages की अनुमति है।\\n"
+                "स्टोरी कार्ड अपडेट नहीं हो पाया। जाँचें कि बॉट चैनल का Admin है और उसे Edit Messages तथा Post Messages की अनुमति है।\n"
                 f"तकनीकी कारण: <code>{logging_error}</code>"
             )
 
