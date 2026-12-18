@@ -30,7 +30,7 @@ def build_story_router(db: Database, settings: Settings) -> Router:
         s = await db.fetchone("SELECT id,title,description,cover_file_id,cover_url,genre,language,total_episodes,show_status FROM stories WHERE id=? AND active=1", (sid,))
         if not s: return await target.answer("यह कहानी उपलब्ध नहीं है।")
         eps = await db.fetchall("SELECT id,episode_number,title FROM story_episodes WHERE story_id=? ORDER BY episode_number", (sid,))
-        text = f"📚 <b>{s['title']}</b>\\n\\n🎭 Genre: <b>{s['genre'] or 'उपलब्ध नहीं'}</b>\\n🌐 Language: <b>{s['language'] or 'उपलब्ध नहीं'}</b>\\n📱 Platform: <b>Pocket FM</b>\\n🔐 Access: <b>लिंक के अनुसार</b>\\n🎧 Total Episodes: <b>{s['total_episodes'] or len(eps)}</b>\\n📌 Status: <b>{s['show_status'] or 'उपलब्ध नहीं'}</b>\\n\\n📝 <b>DESCRIPTION</b>\\n{s['description'] or 'विवरण उपलब्ध नहीं है।'}\\n\\n🎵 बॉट में अपलोड किए गए एपिसोड: <b>{len(eps)}</b>\\nअपना एपिसोड चुनें:
+        text = f"📚 <b>{s['title']}</b>\\n\\n🎭 Genre: <b>{s['genre'] or 'उपलब्ध नहीं'}</b>\\n🌐 Language: <b>{s['language'] or 'उपलब्ध नहीं'}</b>\\n📱 Platform: <b>Pocket FM</b>\\n🔐 Access: <b>Pocket FM पर जाँचें</b>\\n🎧 Total Episodes: <b>{s['total_episodes'] or len(eps)}</b>\\n📌 Status: <b>{s['show_status'] or 'उपलब्ध नहीं'}</b>\\n\\n📝 <b>DESCRIPTION</b>\\n{s['description'] or 'विवरण उपलब्ध नहीं है।'}\\n\\n🎵 बॉट में अपलोड किए गए एपिसोड: <b>{len(eps)}</b>\\nअपना एपिसोड चुनें:
         rows = [[InlineKeyboardButton(text=f"▶️ भाग {e['episode_number']} — {e['title']}"[:60], callback_data=f"episode:{e['id']}")] for e in eps[:80]]
         if is_owner(uid):
             rows += [
@@ -41,14 +41,13 @@ def build_story_router(db: Database, settings: Settings) -> Router:
         rows.append([InlineKeyboardButton(text="⬅️ सभी कहानियाँ", callback_data="storieshome")])
         markup = InlineKeyboardMarkup(inline_keyboard=rows)
         if s["cover_file_id"]:
-            await target.answer_photo(s["cover_file_id"], caption=text[:1024], reply_markup=markup)
+            await target.answer_photo(s["cover_file_id"])
         elif s["cover_url"]:
             try:
-                await target.answer_photo(s["cover_url"], caption=text[:1024], reply_markup=markup)
+                await target.answer_photo(s["cover_url"])
             except Exception:
-                await target.answer(text, reply_markup=markup)
-        else:
-            await target.answer(text, reply_markup=markup)
+                pass
+        await target.answer(text, reply_markup=markup)
 
     @router.message(Command("myid"))
     async def myid(message: Message):
@@ -63,12 +62,17 @@ def build_story_router(db: Database, settings: Settings) -> Router:
             self.page_title = False
             self.title_text = []
             self.visible_text = []
+            self.image_urls = []
         def handle_starttag(self, tag, attrs):
             attrs = dict(attrs)
             if tag.lower() == "meta":
                 key = (attrs.get("property") or attrs.get("name") or "").lower()
                 if key in ("og:title", "og:description", "og:image", "twitter:title", "twitter:description", "twitter:image") and attrs.get("content"):
                     self.meta.setdefault(key, attrs["content"].strip())
+            elif tag.lower() == "img":
+                image_url = attrs.get("src") or attrs.get("data-src") or attrs.get("data-original")
+                if image_url and image_url.startswith("https://"):
+                    self.image_urls.append(image_url)
             elif tag.lower() == "title":
                 self.page_title = True
         def handle_endtag(self, tag):
@@ -129,7 +133,7 @@ def build_story_router(db: Database, settings: Settings) -> Router:
                 match = re.search(r"Genre\s+.*?Episodes\s+.*?Age Rating\s+(.+?)(?:Show Team|Original Author)", visible, flags=re.I)
                 if match:
                     description = re.sub(r"^Loading\s*", "", match.group(1).strip(), flags=re.I)[:3000]
-            cover = parser.meta.get("og:image") or parser.meta.get("twitter:image") or ""
+            cover = parser.meta.get("og:image") or parser.meta.get("twitter:image") or (parser.image_urls[0] if parser.image_urls else "")
             genre_match = re.search(r"Genre\s+([A-Za-z]+)", visible, flags=re.I)
             episodes_match = re.search(r"([\d,]+)\s+episodes", visible, flags=re.I)
             genre = genre_match.group(1).strip() if genre_match else ""
