@@ -6,7 +6,7 @@ from aiogram.types import Message, InlineKeyboardMarkup, InlineKeyboardButton
 from bot.db import Database
 from bot.config import Settings
 
-URL_RE = re.compile(r"https?://[^\\s<>\\]\"']+", re.IGNORECASE)
+URL_RE = re.compile(r"https?://[^\\s<>\\x22\\x27]+", re.IGNORECASE)
 DEFAULT_BUTTON_LABEL = "Play Now"
 
 
