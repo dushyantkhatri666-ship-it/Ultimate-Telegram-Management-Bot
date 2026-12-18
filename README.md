@@ -66,7 +66,7 @@ Add the bot to your group and promote it with only the permissions it needs: del
 - `/report reason`, `/stats`
 
 Story Library commands:
-- Owner: `/importstory Story name` — create a story entry by name; `/importstory https://www.pocketfm.com/...` — import public page metadata; `/importstory Story name | https://www.pocketfm.com/...` — save the supplied name and try to import description/cover. Name-only mode creates the library entry but cannot guarantee automatic cover/description discovery.
+- Owner: `/story Story name` — create a story entry by name; `/story https://www.pocketfm.com/...` — import public page metadata; `/story Story name | https://www.pocketfm.com/...` — save the supplied name and try to import description/cover. Name-only mode creates the library entry but cannot guarantee automatic cover/description discovery.
 - `/stories [keyword]` — browse or search the authorized audio library.
 - `/storyhelp` — show Story Library help.
 - Owner only: `/addstory Story title` — create a story entry.
