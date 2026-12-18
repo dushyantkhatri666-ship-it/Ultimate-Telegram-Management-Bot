@@ -3,6 +3,10 @@ from pathlib import Path
 import aiosqlite
 
 SCHEMA = """
+CREATE TABLE IF NOT EXISTS bot_settings (
+ key TEXT PRIMARY KEY,
+ value TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS chat_settings (
  chat_id INTEGER PRIMARY KEY,
  language TEXT NOT NULL DEFAULT 'en',
