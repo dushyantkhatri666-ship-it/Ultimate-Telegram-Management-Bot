@@ -45,24 +45,47 @@ def build_button_router(db: Database, settings: Settings) -> Router:
         await db.execute("INSERT OR REPLACE INTO bot_settings(key,value) VALUES(?,?)", (key, value))
 
     def remove_visible_url(content: str | None, entities, url: str):
-        """Remove only the visible URL and preserve the remaining text/entities."""
+        """Remove a visible URL or the label text of a matching hidden text_link."""
         if not content:
             return content, entities
-        match = next((
-            item for item in URL_RE.finditer(content)
-            if item.group(0).rstrip(").,!?") == url
-        ), None)
-        if match is None:
-            return content, entities
-        start, end = match.span()
+
+        def utf16_to_index(value: str, offset: int) -> int:
+            units = 0
+            for index, char in enumerate(value):
+                next_units = units + (2 if ord(char) > 0xFFFF else 1)
+                if next_units > offset:
+                    return index
+                units = next_units
+            return len(value)
+
+        start = end = None
+        for entity in entities or []:
+            if entity.type == "text_link" and entity.url == url:
+                start = utf16_to_index(content, entity.offset)
+                end = utf16_to_index(content, entity.offset + entity.length)
+                break
+
+        if start is None:
+            match = next((
+                item for item in URL_RE.finditer(content)
+                if item.group(0).rstrip(").,!?") == url
+            ), None)
+            if match is None:
+                return content, entities
+            start, end = match.span()
+
+        removed = content[start:end]
         cleaned = (content[:start] + content[end:]).strip()
+        removed_units = len(removed.encode("utf-16-le")) // 2
+        start_units = len(content[:start].encode("utf-16-le")) // 2
+        end_units = start_units + removed_units
         adjusted = []
         for entity in entities or []:
             e_start = entity.offset
             e_end = entity.offset + entity.length
-            if e_start < end and e_end > start:
+            if e_start < end_units and e_end > start_units:
                 continue
-            shift = end - start if e_start >= end else 0
+            shift = removed_units if e_start >= end_units else 0
             adjusted.append(entity.model_copy(update={"offset": max(0, e_start - shift)}))
         return cleaned, adjusted
 
