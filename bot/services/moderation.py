@@ -57,11 +57,14 @@ class ModerationService:
         if body and row["duplicate_enabled"]:
             await self.db.execute("DELETE FROM message_fingerprints WHERE created_at < datetime('now','-30 seconds')")
             fingerprint = hashlib.sha256(body.strip().casefold().encode()).hexdigest()
-            inserted = await self.db.execute(
-                "INSERT OR IGNORE INTO message_fingerprints(chat_id,user_id,fingerprint) VALUES(?,?,?)",
+            previous = await self.db.fetchone(
+                "SELECT 1 FROM message_fingerprints WHERE chat_id=? AND user_id=? AND fingerprint=? AND created_at>=datetime('now','-30 seconds')",
                 (chat_id,user_id,fingerprint))
-            if inserted == 0:
+            if previous:
                 return "duplicate"
+            await self.db.execute(
+                "INSERT OR REPLACE INTO message_fingerprints(chat_id,user_id,fingerprint,created_at) VALUES(?,?,?,CURRENT_TIMESTAMP)",
+                (chat_id,user_id,fingerprint))
         if row["antiflood_enabled"]:
             key = (chat_id,user_id); now = time.monotonic(); q = self.recent[key]
             while q and now-q[0] > 8: q.popleft()
