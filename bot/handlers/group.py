@@ -490,10 +490,13 @@ def build_group_router(db: Database, moderation: ModerationService) -> Router:
         body=(message.text or message.caption or "").lower()
         await db.execute("INSERT INTO member_activity(chat_id,user_id,messages,last_seen) VALUES(?,?,1,CURRENT_TIMESTAMP) ON CONFLICT(chat_id,user_id) DO UPDATE SET messages=messages+1,last_seen=CURRENT_TIMESTAMP",
                          (message.chat.id,message.from_user.id))
-        for table in ("filters","auto_replies"):
-            row=await db.fetchone(f"SELECT reply FROM {table} WHERE chat_id=? AND keyword=?", (message.chat.id,body.strip()))
-            if row:
-                await message.answer(row["reply"])
+        # Match configured keywords anywhere in the message, not only when the
+        # entire message is exactly equal to the keyword.
+        for table in ("filters", "auto_replies"):
+            rows = await db.fetchall(f"SELECT keyword,reply FROM {table} WHERE chat_id=? ORDER BY LENGTH(keyword) DESC", (message.chat.id,))
+            matched = next((item for item in rows if item["keyword"] and item["keyword"].casefold() in body), None)
+            if matched:
+                await message.answer(matched["reply"])
                 break
 
 
