@@ -79,10 +79,33 @@ def build_story_router(db: Database, settings: Settings) -> Router:
     @router.message(Command("importstory"))
     async def importstory(message: Message):
         if not await owner_msg(message): return
-        parts = (message.text or "").split(maxsplit=1)
-        if len(parts) < 2:
-            return await message.answer("उपयोग: /importstory Pocket FM स्टोरी का लिंक")
-        url = parts[1].strip()
+        raw = (message.text or "").partition(" ")[2].strip()
+        if not raw:
+            return await message.answer("तीन तरीके:\\n/importstory कहानी का नाम\\n/importstory Pocket FM लिंक\\n/importstory कहानी का नाम | Pocket FM लिंक")
+        supplied_title = ""
+        url = ""
+        if "|" in raw:
+            supplied_title, url = [part.strip() for part in raw.split("|", 1)]
+        else:
+            words = raw.split()
+            url_index = next((i for i, word in enumerate(words) if word.startswith("https://")), None)
+            if url_index is not None:
+                supplied_title = " ".join(words[:url_index]).strip()
+                url = " ".join(words[url_index:]).strip()
+            else:
+                supplied_title = raw
+        if not url:
+            title = supplied_title[:180]
+            existing = await db.fetchone("SELECT id FROM stories WHERE title=?", (title,))
+            if existing:
+                sid = existing["id"]
+                note = "यह स्टोरी पहले से लाइब्रेरी में थी।"
+            else:
+                await db.execute("INSERT INTO stories(title,description) VALUES(?,?)", (title, ""))
+                saved = await db.fetchone("SELECT id FROM stories WHERE title=?", (title,))
+                sid = saved["id"]
+                note = "नाम से स्टोरी एंट्री बना दी।"
+            return await message.answer(f"✅ {note}\\n📚 <b>{title}</b>\\nStory ID: <code>{sid}</code>\\nसिर्फ नाम से कवर/विवरण अपने-आप नहीं मिलते। अगर लिंक भेजोगे तो सार्वजनिक पेज से जानकारी लेने की कोशिश करूँगा।\\nऑडियो पर reply करके: <code>/addepisode {sid} 1 एपिसोड का नाम</code>")
         parsed = urlparse(url)
         if parsed.scheme != "https" or parsed.hostname not in ("pocketfm.com", "www.pocketfm.com"):
             return await message.answer("कृपया Pocket FM का https स्टोरी लिंक भेजें।")
@@ -92,12 +115,12 @@ def build_story_router(db: Database, settings: Settings) -> Router:
                 response.raise_for_status()
             parser = PocketFMMetadata()
             parser.feed(response.text[:2000000])
-            title = parser.meta.get("og:title") or parser.meta.get("twitter:title") or " ".join(parser.title_text).strip()
-            description = parser.meta.get("og:description") or parser.meta.get("twitter:description") or ""
+            page_title = parser.meta.get("og:title") or parser.meta.get("twitter:title") or " ".join(parser.title_text).strip()
+            title = (supplied_title or page_title).strip()[:180]
+            description = (parser.meta.get("og:description") or parser.meta.get("twitter:description") or "")[:3000]
             cover = parser.meta.get("og:image") or parser.meta.get("twitter:image") or ""
             if not title:
-                return await message.answer("इस लिंक से स्टोरी का नाम नहीं मिला। /addstory से मैन्युअल जोड़ सकते हो।")
-            title, description = title[:180], description[:3000]
+                return await message.answer("इस लिंक से स्टोरी का नाम नहीं मिला। नाम लिखकर फिर कोशिश करो।")
             existing = await db.fetchone("SELECT id FROM stories WHERE title=?", (title,))
             if existing:
                 await db.execute("UPDATE stories SET description=?,cover_url=?,source_url=? WHERE id=?", (description, cover, url, existing["id"]))
@@ -106,9 +129,9 @@ def build_story_router(db: Database, settings: Settings) -> Router:
                 await db.execute("INSERT INTO stories(title,description,cover_url,source_url) VALUES(?,?,?,?)", (title, description, cover, url))
                 saved = await db.fetchone("SELECT id FROM stories WHERE title=?", (title,))
                 sid, note = saved["id"], "नई स्टोरी जोड़ दी।"
-            await message.answer(f"✅ {note}\n📚 <b>{title}</b>\nStory ID: <code>{sid}</code>\nअपनी अनुमति-प्राप्त ऑडियो पर reply करके लिखो:\n<code>/addepisode {sid} 1 एपिसोड का नाम</code>\nअगर पेज पर कवर/विवरण उपलब्ध नहीं हैं तो उन्हें मैन्युअल सेट करना होगा।")
+            await message.answer(f"✅ {note}\\n📚 <b>{title}</b>\\nStory ID: <code>{sid}</code>\\nअपनी अनुमति-प्राप्त ऑडियो पर reply करके लिखो: <code>/addepisode {sid} 1 एपिसोड का नाम</code>\\nपेज पर कवर/विवरण न मिले तो मैन्युअल सेट करना होगा।")
         except httpx.HTTPError:
-            await message.answer("Pocket FM पेज नहीं खुल पाया। लिंक जाँचो या /addstory से मैन्युअल जोड़ो।")
+            await message.answer("Pocket FM पेज नहीं खुल पाया। लिंक जाँचो या सिर्फ नाम से एंट्री बना लो।")
         except Exception:
             await message.answer("जानकारी पढ़ते समय समस्या आई। /addstory से मैन्युअल जोड़ सकते हो।")
 
@@ -270,5 +293,5 @@ def build_story_router(db: Database, settings: Settings) -> Router:
 
     @router.message(Command("storyhelp"))
     async def storyhelp(message: Message):
-        await message.answer("📚 <b>STORY LIBRARY</b>\\n/stories — कहानियाँ और एपिसोड देखें।\\nOwner: /importstory Pocket FM लिंक — नाम/विवरण/कवर लाने की कोशिश करें।\\nOwner: /addstory नाम | विवरण\\nOwner: फोटो पर reply /setcover ID\\nOwner: ऑडियो पर reply /addepisode ID NUMBER नाम\\nOwner: /editstory ID नया नाम | विवरण\\nOwner: /delstory ID — पूरी स्टोरी हटाएँ\\nOwner: /delep ID NUMBER — एक एपिसोड हटाएँ।\\nकेवल वही सामग्री अपलोड करें जिसे साझा करने का अधिकार हो।")
+        await message.answer("📚 <b>STORY LIBRARY</b>\\n/stories — कहानियाँ और एपिसोड देखें।\\nOwner: /importstory नाम, लिंक, या नाम | लिंक — स्टोरी जोड़ें/जानकारी लाएँ।\\nOwner: /addstory नाम | विवरण\\nOwner: फोटो पर reply /setcover ID\\nOwner: ऑडियो पर reply /addepisode ID NUMBER नाम\\nOwner: /editstory ID नया नाम | विवरण\\nOwner: /delstory ID — पूरी स्टोरी हटाएँ\\nOwner: /delep ID NUMBER — एक एपिसोड हटाएँ।\\nकेवल वही सामग्री अपलोड करें जिसे साझा करने का अधिकार हो।")
     return router
