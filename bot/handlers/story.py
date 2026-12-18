@@ -182,7 +182,6 @@ def build_story_router(db: Database, settings: Settings) -> Router:
             description = await translate_description_to_hindi(description[:4500])
             if not description and original_description:
                 description = "हिंदी अनुवाद अभी उपलब्ध नहीं है। मूल विवरण Pocket FM लिंक पर देखें।"
-            cover = parser.meta.get("og:image") or parser.meta.get("twitter:image") or ""
             if not cover:
                 cover = next((image for image in parser.image_urls if image.startswith("https://")), "")
             genre_match = re.search(r"Genre\s+([A-Za-z]+)", visible, flags=re.I)
@@ -252,7 +251,7 @@ def build_story_router(db: Database, settings: Settings) -> Router:
             else:
                 translation_note = ""
             cover = parser.meta.get("og:image") or parser.meta.get("twitter:image") or ""
-            genre_match = re.search(r"Genre\s+([A-Za-z][A-Za-z &-]{1,35})", visible, flags=re.I)
+            genre_match = re.search(r"Genre\s+([A-Za-z]+)", visible, flags=re.I)
             episodes_match = re.search(r"([\d,]+)\s+episodes", visible, flags=re.I) or re.search(r"Total Episodes\s+([\d,]+)", visible, flags=re.I)
             status = "Completed" if re.search(r"\bCompleted\b", visible, flags=re.I) else ("Ongoing" if re.search(r"\bOngoing\b", visible, flags=re.I) else "")
             rating_match = re.search(r"Audience Rating\s+([0-9.]+)", visible, flags=re.I)
@@ -283,7 +282,7 @@ def build_story_router(db: Database, settings: Settings) -> Router:
                 parse_mode="HTML",
             )
             details = (
-                f"📝 <b>{title} — पूरी कहानी का विवरण</b>\n\n"
+                f"📝 <b>{escape(title)} — पूरी कहानी का विवरण</b>\n\n"
                 f"{escape(hindi_description)}{escape(translation_note)}\n\n"
                 f"🌐 भाषा: <b>पेज पर स्पष्ट नहीं</b>\n"
                 f"📅 जानकारी Pocket FM के सार्वजनिक पेज से ली गई।"
