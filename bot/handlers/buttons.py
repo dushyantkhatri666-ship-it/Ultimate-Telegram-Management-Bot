@@ -1,10 +1,11 @@
 from __future__ import annotations
 import re
 import asyncio
+import json
 from html import escape
 from aiogram import Router, F, Bot
 from aiogram.filters import Command
-from aiogram.types import Message, InlineKeyboardMarkup, InlineKeyboardButton
+from aiogram.types import Message, MessageEntity, InlineKeyboardMarkup, InlineKeyboardButton
 from bot.db import Database
 from bot.config import Settings
 
@@ -43,11 +44,28 @@ def build_button_router(db: Database, settings: Settings) -> Router:
     async def set_setting(key: str, value: str) -> None:
         await db.execute("INSERT OR REPLACE INTO bot_settings(key,value) VALUES(?,?)", (key, value))
 
-    async def apply_button(bot: Bot, chat_id: int, message_id: int, url: str, label: str) -> None:
+    async def apply_button(
+        bot: Bot, chat_id: int, message_id: int, url: str, label: str,
+        content: str | None, entities, is_caption: bool,
+    ) -> None:
         keyboard = InlineKeyboardMarkup(inline_keyboard=[
             [InlineKeyboardButton(text=label, url=url)]
         ])
-        await bot.edit_message_reply_markup(chat_id=chat_id, message_id=message_id, reply_markup=keyboard)
+        cleaned, adjusted_entities = remove_visible_url(content, entities, url)
+        if is_caption:
+            await bot.edit_message_caption(
+                chat_id=chat_id, message_id=message_id, caption=cleaned or "",
+                caption_entities=adjusted_entities or None, reply_markup=keyboard,
+            )
+        elif cleaned is not None:
+            await bot.edit_message_text(
+                chat_id=chat_id, message_id=message_id, text=cleaned,
+                entities=adjusted_entities or None, reply_markup=keyboard,
+            )
+        else:
+            await bot.edit_message_reply_markup(
+                chat_id=chat_id, message_id=message_id, reply_markup=keyboard
+            )
 
     @router.message(Command("setbutton"))
     async def set_button(message: Message):
@@ -85,9 +103,15 @@ def build_button_router(db: Database, settings: Settings) -> Router:
         if not url:
             return
         await db.execute(
-            """INSERT OR IGNORE INTO button_queue(source_chat_id,source_message_id,url)
-               VALUES(?,?,?)""",
-            (origin.chat.id, origin.message_id, url),
+            """INSERT OR IGNORE INTO button_queue
+               (source_chat_id,source_message_id,url,content,entities,is_caption)
+               VALUES(?,?,?,?,?,?)""",
+            (
+                origin.chat.id, origin.message_id, url,
+                message.text or message.caption or "",
+                json.dumps([e.model_dump(exclude_none=True) for e in (message.entities or message.caption_entities or [])]),
+                1 if message.caption is not None else 0,
+            ),
         )
 
     @router.message(Command("buttonqueue"))
@@ -113,7 +137,7 @@ def build_button_router(db: Database, settings: Settings) -> Router:
         if not await is_owner(message):
             return
         rows = await db.fetchall(
-            "SELECT id,source_chat_id,source_message_id,url FROM button_queue ORDER BY id LIMIT ?",
+            "SELECT id,source_chat_id,source_message_id,url,content,entities,is_caption FROM button_queue ORDER BY id LIMIT ?",
             (BULK_LIMIT,),
         )
         if not rows:
@@ -125,7 +149,9 @@ def build_button_router(db: Database, settings: Settings) -> Router:
             try:
                 await apply_button(
                     bot, int(row["source_chat_id"]), int(row["source_message_id"]),
-                    str(row["url"]), label,
+                    str(row["url"]), label, str(row["content"] or ""),
+                    [MessageEntity(**e) for e in json.loads(row["entities"] or "[]")],
+                    bool(row["is_caption"]),
                 )
                 await db.execute("DELETE FROM button_queue WHERE id=?", (row["id"],))
                 success += 1
