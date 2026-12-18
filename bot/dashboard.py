@@ -30,7 +30,7 @@ def create_dashboard(settings: Settings, db: Database, backup: BackupService | N
         if not (good_user and good_pass):
             return HTMLResponse("Invalid credentials",status_code=401)
         response=RedirectResponse("/",status_code=303)
-        response.set_cookie("dashboard_session",serializer.dumps({"user":username}),httponly=True,secure=False,samesite="strict")
+        response.set_cookie("dashboard_session",serializer.dumps({"user":username}),httponly=True,secure=settings.dashboard_cookie_secure,samesite="strict")
         return response
     @app.post("/logout")
     async def logout():
