@@ -116,7 +116,9 @@ class Database:
         Path(self.path).parent.mkdir(parents=True, exist_ok=True)
         self.conn = await aiosqlite.connect(self.path)
         self.conn.row_factory = aiosqlite.Row
+        await self.conn.execute("PRAGMA foreign_keys = ON")
         await self.conn.executescript(SCHEMA)
+        await self.conn.executescript(STORY_SCHEMA)
         columns = await self.conn.execute("PRAGMA table_info(chat_settings)")
         existing = {row["name"] for row in await columns.fetchall()}
         migrations = {
