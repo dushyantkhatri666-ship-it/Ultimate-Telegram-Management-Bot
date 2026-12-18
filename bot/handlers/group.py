@@ -1,12 +1,13 @@
 from aiogram import Router, F, Bot
 from aiogram.filters import Command
-from aiogram.types import Message, ChatMemberUpdated
+from aiogram.types import Message, ChatMemberUpdated, CallbackQuery, InlineKeyboardMarkup, InlineKeyboardButton, ChatPermissions
 from bot.db import Database
 from bot.services.moderation import ModerationService
 from bot.i18n import tr
 
 def build_group_router(db: Database, moderation: ModerationService) -> Router:
     router = Router(name="group")
+    captcha_answers: dict[tuple[int,int], int] = {}
 
     @router.message(Command("start", "help"))
     async def help_cmd(message: Message):
@@ -118,11 +119,53 @@ def build_group_router(db: Database, moderation: ModerationService) -> Router:
             await message.answer(f"Telegram API error: {exc}")
 
     @router.message(F.new_chat_members)
-    async def welcome(message: Message):
+    async def welcome(message: Message, bot: Bot):
+        import secrets
         row = await db.setting(message.chat.id)
         for member in message.new_chat_members:
-            text = row["welcome"] or tr(row["language"],"welcome",name=member.full_name)
-            await message.answer(text.replace("{name}",member.full_name))
+            if row["captcha_enabled"]:
+                first, second = secrets.randbelow(8)+1, secrets.randbelow(8)+1
+                answer = first + second
+                captcha_answers[(message.chat.id,member.id)] = answer
+                try:
+                    await bot.restrict_chat_member(message.chat.id,member.id,permissions=ChatPermissions(can_send_messages=False))
+                    choices=list({answer, max(1,answer-1), answer+1})
+                    secrets.SystemRandom().shuffle(choices)
+                    keyboard=InlineKeyboardMarkup(inline_keyboard=[[
+                        InlineKeyboardButton(text=str(value),callback_data=f"captcha:{message.chat.id}:{member.id}:{value}")
+                        for value in choices
+                    ]])
+                    await message.answer(f"Welcome {member.full_name}! Solve {first} + {second} to verify you are human.",reply_markup=keyboard)
+                except Exception:
+                    captcha_answers.pop((message.chat.id,member.id),None)
+            else:
+                text = row["welcome"] or tr(row["language"],"welcome",name=member.full_name)
+                await message.answer(text.replace("{name}",member.full_name))
+
+    @router.callback_query(F.data.startswith("captcha:"))
+    async def captcha_callback(query: CallbackQuery, bot: Bot):
+        try:
+            _, chat_raw, user_raw, answer_raw = query.data.split(":")
+            chat_id, user_id, selected = int(chat_raw), int(user_raw), int(answer_raw)
+        except (ValueError,AttributeError):
+            return await query.answer("Invalid verification.",show_alert=True)
+        if query.from_user.id != user_id:
+            return await query.answer("This verification belongs to another member.",show_alert=True)
+        expected=captcha_answers.get((chat_id,user_id))
+        if expected is None:
+            return await query.answer("Verification expired. Ask an admin to retry.",show_alert=True)
+        if selected != expected:
+            return await query.answer("Incorrect answer. Try again.",show_alert=True)
+        captcha_answers.pop((chat_id,user_id),None)
+        try:
+            await bot.restrict_chat_member(chat_id,user_id,permissions=ChatPermissions(
+                can_send_messages=True,can_send_audios=True,can_send_documents=True,can_send_photos=True,
+                can_send_videos=True,can_send_video_notes=True,can_send_voice_notes=True,can_send_polls=True,
+                can_send_other_messages=True,can_add_web_page_previews=True))
+            await query.answer("Verified! Welcome.")
+            if query.message: await query.message.edit_text("Verification complete. Welcome!")
+        except Exception:
+            await query.answer("Could not remove restriction. Contact an admin.",show_alert=True)
 
     @router.message(F.left_chat_member)
     async def goodbye(message: Message):
@@ -170,6 +213,16 @@ def build_group_router(db: Database, moderation: ModerationService) -> Router:
         column={"lockmedia":"media_enabled","lockstickers":"stickers_enabled","lockforwards":"forwards_enabled","antiduplicate":"duplicate_enabled"}[command]
         await db.execute(f"UPDATE chat_settings SET {column}=? WHERE chat_id=?",(int(value=="on"),message.chat.id))
         await message.answer(f"{command}: {value}")
+
+
+    @router.message(Command("captcha"))
+    async def captcha_toggle(message: Message, bot: Bot):
+        if not await moderation.is_admin(bot,message.chat.id,message.from_user.id): return
+        await db.setting(message.chat.id)
+        value=(message.text or "").partition(" ")[2].strip().lower()
+        if value not in {"on","off"}: return await message.answer("Usage: /captcha on|off")
+        await db.execute("UPDATE chat_settings SET captcha_enabled=? WHERE chat_id=?",(int(value=="on"),message.chat.id))
+        await message.answer(f"Join CAPTCHA: {value}")
 
     @router.message(F.text | F.caption)
     async def moderate_and_automate(message: Message, bot: Bot):
