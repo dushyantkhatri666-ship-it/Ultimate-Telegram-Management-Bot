@@ -29,7 +29,7 @@ def build_group_router(db: Database, moderation: ModerationService) -> Router:
         await message.answer(f"Tracked members: {row['n']}\\nWarnings: {warns['n']}")
 
     @router.message(Command("report"))
-    async def report_cmd(message: Message, command: Command):
+    async def report_cmd(message: Message):
         reason = (message.text or "").partition(" ")[2].strip() or "No details"
         await db.execute("INSERT INTO reports(chat_id,reporter_id,message) VALUES(?,?,?)",
                          (message.chat.id, message.from_user.id, reason))
@@ -38,6 +38,7 @@ def build_group_router(db: Database, moderation: ModerationService) -> Router:
     @router.message(Command("setwelcome"))
     async def setwelcome(message: Message, bot: Bot):
         if not await moderation.is_admin(bot, message.chat.id, message.from_user.id): return
+        await db.setting(message.chat.id)
         value = (message.text or "").partition(" ")[2].strip()
         await db.execute("UPDATE chat_settings SET welcome=? WHERE chat_id=?", (value, message.chat.id))
         await message.answer("Welcome message updated.")
@@ -128,6 +129,21 @@ def build_group_router(db: Database, moderation: ModerationService) -> Router:
         row = await db.setting(message.chat.id)
         await message.answer(tr(row["language"],"goodbye",name=message.left_chat_member.full_name))
 
+    @router.message(Command("filter"))
+    async def add_filter(message: Message, bot: Bot):
+        if not await moderation.is_admin(bot,message.chat.id,message.from_user.id): return
+        parts=(message.text or "").split(maxsplit=2)
+        if len(parts)<3: return await message.answer("Usage: /filter keyword reply")
+        await db.execute("INSERT OR REPLACE INTO filters(chat_id,keyword,reply) VALUES(?,?,?)",(message.chat.id,parts[1].lower(),parts[2]))
+        await message.answer("Filter saved.")
+
+    @router.message(Command("stop"))
+    async def remove_filter(message: Message, bot: Bot):
+        if not await moderation.is_admin(bot,message.chat.id,message.from_user.id): return
+        keyword=(message.text or "").partition(" ")[2].strip().lower()
+        await db.execute("DELETE FROM filters WHERE chat_id=? AND keyword=?",(message.chat.id,keyword))
+        await message.answer("Filter removed.")
+
     @router.message(F.text | F.caption)
     async def moderate_and_automate(message: Message, bot: Bot):
         if not message.from_user or await moderation.is_admin(bot,message.chat.id,message.from_user.id):
@@ -145,19 +161,5 @@ def build_group_router(db: Database, moderation: ModerationService) -> Router:
                 await message.answer(row["reply"])
                 break
 
-    @router.message(Command("filter"))
-    async def add_filter(message: Message, bot: Bot):
-        if not await moderation.is_admin(bot,message.chat.id,message.from_user.id): return
-        parts=(message.text or "").split(maxsplit=2)
-        if len(parts)<3: return await message.answer("Usage: /filter keyword reply")
-        await db.execute("INSERT OR REPLACE INTO filters(chat_id,keyword,reply) VALUES(?,?,?)",(message.chat.id,parts[1].lower(),parts[2]))
-        await message.answer("Filter saved.")
-
-    @router.message(Command("stop"))
-    async def remove_filter(message: Message, bot: Bot):
-        if not await moderation.is_admin(bot,message.chat.id,message.from_user.id): return
-        keyword=(message.text or "").partition(" ")[2].strip().lower()
-        await db.execute("DELETE FROM filters WHERE chat_id=? AND keyword=?",(message.chat.id,keyword))
-        await message.answer("Filter removed.")
 
     return router
