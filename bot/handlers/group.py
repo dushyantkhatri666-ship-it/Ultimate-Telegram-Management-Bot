@@ -3,11 +3,13 @@ from aiogram.filters import Command
 from aiogram.types import Message, ChatMemberUpdated, ChatJoinRequest, CallbackQuery, InlineKeyboardMarkup, InlineKeyboardButton, ChatPermissions, BufferedInputFile
 from bot.db import Database
 from bot.services.moderation import ModerationService
-from bot.i18n import tr\nfrom collections import defaultdict, deque\nimport time
+from bot.i18n import tr
+from collections import defaultdict, deque\nimport time
 
 def build_group_router(db: Database, moderation: ModerationService) -> Router:
     router = Router(name="group")
-    captcha_answers: dict[tuple[int,int], int] = {}\n    join_events: dict[int, deque[float]] = defaultdict(deque)
+    captcha_answers: dict[tuple[int,int], int] = {}
+    join_events: dict[int, deque[float]] = defaultdict(deque)
 
     @router.message(Command("start", "help"))
     async def help_cmd(message: Message):
