@@ -144,6 +144,33 @@ def build_group_router(db: Database, moderation: ModerationService) -> Router:
         await db.execute("DELETE FROM filters WHERE chat_id=? AND keyword=?",(message.chat.id,keyword))
         await message.answer("Filter removed.")
 
+
+    @router.message(Command("addword", "delword"))
+    async def word_filter(message: Message, bot: Bot):
+        if not await moderation.is_admin(bot,message.chat.id,message.from_user.id): return
+        parts=(message.text or "").split(maxsplit=1)
+        if len(parts)<2: return await message.answer("Usage: /addword word or /delword word")
+        word=parts[1].strip().casefold()
+        if parts[0].split("@")[0]=="/addword":
+            await db.execute("INSERT OR IGNORE INTO word_filters(chat_id,word) VALUES(?,?)",(message.chat.id,word))
+            await message.answer("Word added to the filter.")
+        else:
+            await db.execute("DELETE FROM word_filters WHERE chat_id=? AND word=?",(message.chat.id,word))
+            await message.answer("Word removed from the filter.")
+
+    @router.message(Command("lockmedia", "lockstickers", "lockforwards", "antiduplicate"))
+    async def toggle_filter(message: Message, bot: Bot):
+        if not await moderation.is_admin(bot,message.chat.id,message.from_user.id): return
+        await db.setting(message.chat.id)
+        parts=(message.text or "").split()
+        value=parts[1].lower() if len(parts)>1 else ""
+        if value not in {"on","off"}:
+            return await message.answer("Usage: /lockmedia on|off, /lockstickers on|off, /lockforwards on|off, /antiduplicate on|off")
+        command=parts[0].split("@")[0].lstrip("/")
+        column={"lockmedia":"media_enabled","lockstickers":"stickers_enabled","lockforwards":"forwards_enabled","antiduplicate":"duplicate_enabled"}[command]
+        await db.execute(f"UPDATE chat_settings SET {column}=? WHERE chat_id=?",(int(value=="on"),message.chat.id))
+        await message.answer(f"{command}: {value}")
+
     @router.message(F.text | F.caption)
     async def moderate_and_automate(message: Message, bot: Bot):
         if not message.from_user or await moderation.is_admin(bot,message.chat.id,message.from_user.id):
