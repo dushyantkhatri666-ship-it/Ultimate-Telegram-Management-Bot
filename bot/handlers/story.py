@@ -223,6 +223,7 @@ def build_story_router(db: Database, settings: Settings) -> Router:
             return await message.answer("यह पोस्ट चैनल से Forward की हुई पहचान में नहीं आ रही। Telegram में Forward करें, Copy/Paste न करें।")
         source_caption = source.caption or ""
         urls = re.findall(r"https?://[^\s<>]+", source_caption)
+        urls.extend(entity.url for entity in (source.caption_entities or []) if getattr(entity, "url", None))
         urls = [u.rstrip(".,;!?)\]") for u in urls]
         story_url = next((u for u in urls if urlparse(u).hostname in ("pocketfm.com", "www.pocketfm.com")), "")
         if not story_url:
