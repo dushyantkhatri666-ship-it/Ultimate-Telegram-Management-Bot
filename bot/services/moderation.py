@@ -6,7 +6,7 @@ from aiogram import Bot
 from aiogram.types import Message
 from bot.db import Database
 
-URL_RE = re.compile(r"(https?://[^\\s]+|www\\.[^\\s]+|t\\.me/[^\\s]+)", re.I)
+URL_RE = re.compile(r"(https?://[^\s]+|www\.[^\s]+|t\.me/[^\s]+)", re.I)
 SHORTENERS = {"bit.ly","tinyurl.com","t.co","cutt.ly","is.gd","rb.gy","rebrand.ly","ow.ly"}
 
 def suspicious_url(text: str) -> bool:
