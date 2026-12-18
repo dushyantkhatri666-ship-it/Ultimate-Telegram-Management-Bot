@@ -123,7 +123,17 @@ def build_group_router(db: Database, moderation: ModerationService) -> Router:
         import secrets
         row = await db.setting(message.chat.id)
         for member in message.new_chat_members:
-            if row["captcha_enabled"]:
+            raid_triggered = False
+            if row["antiraid_enabled"]:
+                queue = join_events[message.chat.id]
+                now = time.monotonic()
+                while queue and now - queue[0] > 30:
+                    queue.popleft()
+                queue.append(now)
+                raid_triggered = len(queue) >= 8
+                if raid_triggered:
+                    await message.answer("Anti-raid alert: rapid joins detected. New members must verify.")
+            if row["captcha_enabled"] or raid_triggered:
                 first, second = secrets.randbelow(8)+1, secrets.randbelow(8)+1
                 answer = first + second
                 captcha_answers[(message.chat.id,member.id)] = answer
