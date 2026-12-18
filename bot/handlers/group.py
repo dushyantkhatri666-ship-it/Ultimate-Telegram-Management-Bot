@@ -303,6 +303,57 @@ def build_group_router(db: Database, moderation: ModerationService) -> Router:
             try: await message.copy_to(rule["destination_chat_id"])
             except Exception: pass
 
+
+    @router.message(Command("rules"))
+    async def show_rules(message: Message):
+        row=await db.setting(message.chat.id)
+        await message.answer(row["rules"] or "No group rules have been set.")
+
+    @router.message(Command("appeal"))
+    async def appeal(message: Message):
+        reason=(message.text or "").partition(" ")[2].strip() or "No appeal details"
+        await db.execute("INSERT INTO reports(chat_id,reporter_id,message) VALUES(?,?,?)",(message.chat.id,message.from_user.id,"APPEAL: "+reason))
+        await message.answer("Your appeal has been submitted to the moderators.")
+
+    @router.message(Command("resetwarnings"))
+    async def reset_warnings(message: Message, bot: Bot):
+        if not await moderation.is_admin(bot,message.chat.id,message.from_user.id): return
+        target=await target_from_reply(message)
+        if not target: return
+        await db.execute("DELETE FROM warnings WHERE chat_id=? AND user_id=?",(message.chat.id,target.id))
+        await db.log(message.chat.id,message.from_user.id,"reset_warnings",target.id)
+        await message.answer(f"Warnings reset for {target.full_name}.")
+
+    @router.message(Command("tempban"))
+    async def tempban(message: Message, bot: Bot):
+        if not await moderation.is_admin(bot,message.chat.id,message.from_user.id): return
+        target=await target_from_reply(message)
+        if not target: return
+        from datetime import datetime, timedelta, timezone
+        parts=(message.text or "").split()
+        try: minutes=max(1,min(int(parts[1]) if len(parts)>1 else 60,10080))
+        except ValueError: return await message.answer("Usage: reply /tempban MINUTES")
+        try:
+            await bot.ban_chat_member(message.chat.id,target.id,until_date=datetime.now(timezone.utc)+timedelta(minutes=minutes))
+            await db.log(message.chat.id,message.from_user.id,"tempban",target.id,f"{minutes} minutes")
+            await message.answer(f"{target.full_name} banned for {minutes} minutes.")
+        except Exception as exc:
+            await message.answer(f"Telegram API error: {exc}")
+
+    @router.message(Command("unban"))
+    async def unban(message: Message, bot: Bot):
+        if not await moderation.is_admin(bot,message.chat.id,message.from_user.id): return
+        parts=(message.text or "").split()
+        if len(parts)<2 or not parts[1].lstrip("-").isdigit():
+            return await message.answer("Usage: /unban USER_ID")
+        uid=int(parts[1])
+        try:
+            await bot.unban_chat_member(message.chat.id,uid,only_if_banned=True)
+            await db.log(message.chat.id,message.from_user.id,"unban",uid)
+            await message.answer(f"User {uid} unbanned.")
+        except Exception as exc:
+            await message.answer(f"Telegram API error: {exc}")
+
     @router.message(F.text | F.caption)
     async def moderate_and_automate(message: Message, bot: Bot):
         rules=await db.fetchall("SELECT destination_chat_id FROM forward_rules WHERE source_chat_id=? AND enabled=1",(message.chat.id,))
