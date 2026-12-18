@@ -86,4 +86,30 @@ def build_admin_router(db: Database, moderation: ModerationService, backup: Back
         path=await backup.create()
         await message.answer(f"Database backup created: {path.name}")
 
+
+    @router.message(Command("broadcast"))
+    async def broadcast(message: Message, bot: Bot):
+        if not message.from_user or message.from_user.id not in settings.owner_ids:
+            return
+        text=(message.text or "").partition(" ")[2].strip()
+        if not text: return await message.answer("Usage: /broadcast announcement text")
+        groups=await db.fetchall("SELECT chat_id FROM chat_settings")
+        sent=0
+        failed=0
+        for group in groups:
+            try:
+                await bot.send_message(group["chat_id"],text)
+                sent+=1
+            except Exception:
+                failed+=1
+        await message.answer(f"Broadcast finished. Sent: {sent}; failed: {failed}.")
+
+    @router.message(Command("botstatus"))
+    async def bot_status(message: Message):
+        if not message.from_user or message.from_user.id not in settings.owner_ids:
+            return
+        groups=await db.fetchone("SELECT COUNT(*) AS n FROM chat_settings")
+        reports=await db.fetchone("SELECT COUNT(*) AS n FROM reports WHERE status='open'")
+        await message.answer(f"Bot database status: online\\nConnected groups: {groups['n']}\\nOpen reports: {reports['n']}")
+
     return router
