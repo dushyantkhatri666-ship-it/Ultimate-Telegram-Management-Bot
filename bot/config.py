@@ -40,7 +40,7 @@ class Settings:
             owner_ids=_ids(os.getenv("OWNER_IDS", "")),
             database_path=os.getenv("DATABASE_PATH", "./data/bot.sqlite3"),
             dashboard_host=os.getenv("DASHBOARD_HOST", "127.0.0.1"),
-            dashboard_port=int(os.getenv("DASHBOARD_PORT", "8080")),
+            dashboard_port=int(os.getenv("PORT", os.getenv("DASHBOARD_PORT", "8080"))),
             dashboard_username=os.getenv("DASHBOARD_USERNAME", "admin"),
             dashboard_password=password,
             dashboard_secret=secret,
