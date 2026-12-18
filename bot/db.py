@@ -1,0 +1,94 @@
+from __future__ import annotations
+import os
+from pathlib import Path
+import aiosqlite
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS chat_settings (
+ chat_id INTEGER PRIMARY KEY, language TEXT NOT NULL DEFAULT 'en',
+ welcome TEXT, rules TEXT, links_enabled INTEGER NOT NULL DEFAULT 0,
+ antiflood_enabled INTEGER NOT NULL DEFAULT 1, captcha_enabled INTEGER NOT NULL DEFAULT 0,
+ slow_mode_seconds INTEGER NOT NULL DEFAULT 0, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS warnings (
+ id INTEGER PRIMARY KEY AUTOINCREMENT, chat_id INTEGER NOT NULL, user_id INTEGER NOT NULL,
+ reason TEXT NOT NULL, admin_id INTEGER, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS blacklist (
+ chat_id INTEGER NOT NULL, user_id INTEGER NOT NULL, reason TEXT NOT NULL DEFAULT '',
+ created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY(chat_id,user_id)
+);
+CREATE TABLE IF NOT EXISTS filters (
+ chat_id INTEGER NOT NULL, keyword TEXT NOT NULL, reply TEXT NOT NULL,
+ PRIMARY KEY(chat_id,keyword)
+);
+CREATE TABLE IF NOT EXISTS auto_replies (
+ chat_id INTEGER NOT NULL, keyword TEXT NOT NULL, reply TEXT NOT NULL,
+ PRIMARY KEY(chat_id,keyword)
+);
+CREATE TABLE IF NOT EXISTS user_notes (
+ chat_id INTEGER NOT NULL, user_id INTEGER NOT NULL, note TEXT NOT NULL,
+ admin_id INTEGER, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS reports (
+ id INTEGER PRIMARY KEY AUTOINCREMENT, chat_id INTEGER NOT NULL, reporter_id INTEGER NOT NULL,
+ message TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'open',
+ created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS admin_logs (
+ id INTEGER PRIMARY KEY AUTOINCREMENT, chat_id INTEGER NOT NULL, admin_id INTEGER NOT NULL,
+ action TEXT NOT NULL, target_id INTEGER, details TEXT NOT NULL DEFAULT '',
+ created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS scheduled_posts (
+ id INTEGER PRIMARY KEY AUTOINCREMENT, chat_id INTEGER NOT NULL, text TEXT NOT NULL,
+ send_at TEXT NOT NULL, sent INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS member_activity (
+ chat_id INTEGER NOT NULL, user_id INTEGER NOT NULL, messages INTEGER NOT NULL DEFAULT 0,
+ last_seen TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY(chat_id,user_id)
+);
+"""
+
+class Database:
+    def __init__(self, path: str):
+        self.path = path
+        self.conn: aiosqlite.Connection | None = None
+
+    async def connect(self) -> None:
+        Path(self.path).parent.mkdir(parents=True, exist_ok=True)
+        self.conn = await aiosqlite.connect(self.path)
+        self.conn.row_factory = aiosqlite.Row
+        await self.conn.executescript(SCHEMA)
+        await self.conn.commit()
+
+    async def close(self) -> None:
+        if self.conn:
+            await self.conn.close()
+            self.conn = None
+
+    def _db(self) -> aiosqlite.Connection:
+        if not self.conn:
+            raise RuntimeError("Database is not connected")
+        return self.conn
+
+    async def execute(self, sql: str, params: tuple = ()) -> int:
+        cur = await self._db().execute(sql, params)
+        await self._db().commit()
+        return cur.lastrowid or cur.rowcount
+
+    async def fetchone(self, sql: str, params: tuple = ()):
+        cur = await self._db().execute(sql, params)
+        return await cur.fetchone()
+
+    async def fetchall(self, sql: str, params: tuple = ()):
+        cur = await self._db().execute(sql, params)
+        return await cur.fetchall()
+
+    async def setting(self, chat_id: int):
+        await self.execute("INSERT OR IGNORE INTO chat_settings(chat_id) VALUES(?)", (chat_id,))
+        return await self.fetchone("SELECT * FROM chat_settings WHERE chat_id=?", (chat_id,))
+
+    async def log(self, chat_id: int, admin_id: int, action: str, target_id: int | None = None, details: str = ""):
+        await self.execute("INSERT INTO admin_logs(chat_id,admin_id,action,target_id,details) VALUES(?,?,?,?,?)",
+                           (chat_id, admin_id, action, target_id, details))
