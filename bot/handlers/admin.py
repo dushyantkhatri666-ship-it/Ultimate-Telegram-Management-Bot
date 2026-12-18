@@ -130,8 +130,12 @@ def build_admin_router(db: Database, moderation: ModerationService, backup: Back
             "• /botstatus — bot/database status\\n"
             "• /backup — create a database backup\\n"
             "• /broadcast MESSAGE — broadcast to saved groups\\n"
-            "• /addstory TITLE — create a story\\n"
-            "• /addepisode STORY_ID NUMBER TITLE — reply to an audio/voice/document\\n"
+            "• /addstory TITLE | DESCRIPTION — create a story\\n"
+            "• /setcover STORY_ID — reply to a photo to set cover\\n"
+            "• /addepisode STORY_ID NUMBER TITLE — reply to audio/voice/document\\n"
+            "• /editstory ID NEW_TITLE | DESCRIPTION — edit story\\n"
+            "• /delstory ID — delete story and all episodes (confirmation required)\\n"
+            "• /delep STORY_ID NUMBER — delete one episode (confirmation required)\\n"
             "• /myid — verify owner configuration"
         )
 
