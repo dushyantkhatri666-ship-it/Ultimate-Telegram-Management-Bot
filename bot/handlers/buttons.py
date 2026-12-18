@@ -58,34 +58,55 @@ def build_button_router(db: Database, settings: Settings) -> Router:
                 units = next_units
             return len(value)
 
-        start = end = None
+        # Remove the URL (including hidden-link label) and the known decorative
+        # 📎📎➡️ line. Keep all other story text and emoji untouched.
+        spans = []
         for entity in entities or []:
             if entity.type == "text_link" and entity.url == url:
-                start = utf16_to_index(content, entity.offset)
-                end = utf16_to_index(content, entity.offset + entity.length)
+                spans.append((
+                    utf16_to_index(content, entity.offset),
+                    utf16_to_index(content, entity.offset + entity.length),
+                ))
                 break
 
-        if start is None:
+        if not spans:
             match = next((
                 item for item in URL_RE.finditer(content)
                 if item.group(0).rstrip(").,!?") == url
             ), None)
-            if match is None:
-                return content, entities
-            start, end = match.span()
+            if match:
+                spans.append(match.span())
 
-        removed = content[start:end]
-        cleaned = (content[:start] + content[end:]).strip()
-        removed_units = len(removed.encode("utf-16-le")) // 2
-        start_units = len(content[:start].encode("utf-16-le")) // 2
-        end_units = start_units + removed_units
+        spans.extend(m.span() for m in re.finditer(r"📎\\s*📎\\s*➡️[^\\r\\n]*", content))
+        if not spans:
+            return content, entities
+
+        spans.sort()
+        merged = []
+        for start, end in spans:
+            if merged and start <= merged[-1][1]:
+                merged[-1] = (merged[-1][0], max(merged[-1][1], end))
+            else:
+                merged.append((start, end))
+
+        cleaned = content
+        for start, end in reversed(merged):
+            cleaned = cleaned[:start] + cleaned[end:]
+        cleaned = re.sub(r"[ \\t]{2,}", " ", cleaned)
+        cleaned = re.sub(r" *\\n[ \\t]*\\n(?:[ \\t]*\\n)+", "\\n\\n", cleaned).strip()
+
+        removed_unit_spans = [
+            (len(content[:start].encode("utf-16-le")) // 2,
+             len(content[:end].encode("utf-16-le")) // 2)
+            for start, end in merged
+        ]
         adjusted = []
         for entity in entities or []:
             e_start = entity.offset
             e_end = entity.offset + entity.length
-            if e_start < end_units and e_end > start_units:
+            if any(e_start < end and e_end > start for start, end in removed_unit_spans):
                 continue
-            shift = removed_units if e_start >= end_units else 0
+            shift = sum(end - start for start, end in removed_unit_spans if end <= e_start)
             adjusted.append(entity.model_copy(update={"offset": max(0, e_start - shift)}))
         return cleaned, adjusted
 
