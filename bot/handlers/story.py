@@ -291,7 +291,7 @@ def build_story_router(db: Database, settings: Settings) -> Router:
         def normalized_label(value: str) -> str:
             value = value.casefold().translate(str.maketrans({
                 "ƈ": "c", "ơ": "o", "ɱ": "m", "℘": "p", "Ɩ": "l",
-                "ɛ": "e", "ɬ": "t", "ₛ": "s", "ₜ": "t",
+                "ɛ": "e", "ɬ": "t", "ₛ": "s", "ₜ": "t", "ₒ": "o", "ᵣ": "r",
             }))
             return re.sub(r"[^a-z]+", "", value)
 
@@ -302,6 +302,7 @@ def build_story_router(db: Database, settings: Settings) -> Router:
             kept_lines.append(line)
         title_text = " ".join(kept_lines)
         title = re.sub(r"\\s+", " ", title_text).strip(" |—-:\\n\\t")
+        title = re.sub(r"^[^\\w\\u0900-\\u097F]+|[^\\w\\u0900-\\u097F]+$", "", title)
         if not title:
             return await message.answer("फोटो के caption में स्टोरी का नाम नहीं मिला। नाम और चैनल लिंक दोनों caption में होने चाहिए।")
         if not play_url:
