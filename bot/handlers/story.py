@@ -78,290 +78,161 @@ def build_story_router(db: Database, settings: Settings) -> Router:
         await message.answer(f"🆔 Telegram ID: <code>{uid}</code>\\nOwner access: {'✅ enabled' if message.from_user and is_owner(message.from_user.id) else '❌ not enabled'}")
 
 
-    class PocketFMMetadata(HTMLParser):
-        def __init__(self):
-            super().__init__()
-            self.meta = {}
-            self.page_title = False
-            self.title_text = []
-            self.visible_text = []
-            self.image_urls = []
-        def handle_starttag(self, tag, attrs):
-            attrs = dict(attrs)
-            if tag.lower() == "meta":
-                key = (attrs.get("property") or attrs.get("name") or "").lower()
-                if key in ("og:title", "og:description", "og:image", "twitter:title", "twitter:description", "twitter:image") and attrs.get("content"):
-                    self.meta.setdefault(key, attrs["content"].strip())
-            elif tag.lower() == "img":
-                image_url = attrs.get("src") or attrs.get("data-src") or attrs.get("data-original")
-                if image_url and image_url.startswith("https://"):
-                    self.image_urls.append(image_url)
-            elif tag.lower() == "title":
-                self.page_title = True
-        def handle_endtag(self, tag):
-            if tag.lower() == "title":
-                self.page_title = False
-        def handle_data(self, data):
-            clean = " ".join(data.split())
-            if clean:
-                self.visible_text.append(clean)
-            if self.page_title and clean:
-                self.title_text.append(clean)
-
-    async def translate_description_to_hindi(description: str) -> str:
-        if not description:
-            return ""
-        if re.search(r"[\u0900-\u097F]", description):
-            return description
-        try:
-            async with httpx.AsyncClient(timeout=12.0) as translate_client:
-                response = await translate_client.get(
-                    "https://api.mymemory.translated.net/get",
-                    params={"q": description[:4500], "langpair": "en|hi"},
-                )
-                response.raise_for_status()
-                payload = response.json()
-            translated = payload.get("responseData", {}).get("translatedText", "")
-            if str(payload.get("responseStatus")) == "200" and translated:
-                from html import unescape
-                return unescape(translated).strip()
-        except Exception:
-            pass
-        return ""
-
     @router.message(Command("story"))
     async def story_command(message: Message):
         if not await owner_msg(message): return
         raw = (message.text or "").partition(" ")[2].strip()
         if not raw:
-            return await message.answer("तीन तरीके:\\n/story कहानी का नाम\\n/story Pocket FM लिंक\\n/story कहानी का नाम | Pocket FM लिंक")
-        supplied_title = ""
-        url = ""
-        if "|" in raw:
-            supplied_title, url = [part.strip() for part in raw.split("|", 1)]
+            return await message.answer("उपयोग: /story कहानी का नाम | Pocket FM लिंक | विवरण\nPocket FM की जानकारी खुद जाँचकर विवरण दें; बॉट Pocket FM को scrape नहीं करता।")
+        parts = [part.strip() for part in raw.split("|", 2)]
+        title = parts[0][:180]
+        source_url = parts[1] if len(parts) > 1 else ""
+        description = parts[2][:4500] if len(parts) > 2 else ""
+        if source_url:
+            parsed = urlparse(source_url)
+            if parsed.scheme != "https" or parsed.hostname not in ("pocketfm.com", "www.pocketfm.com"):
+                return await message.answer("दूसरे हिस्से में Pocket FM का https स्टोरी लिंक दें।")
+        existing = await db.fetchone("SELECT id FROM stories WHERE title=?", (title,))
+        if existing:
+            sid = existing["id"]
+            await db.execute(
+                "UPDATE stories SET description=?,source_url=? WHERE id=?",
+                (description, source_url, sid),
+            )
+            note = "पुरानी स्टोरी अपडेट कर दी।"
         else:
-            words = raw.split()
-            url_index = next((i for i, word in enumerate(words) if word.startswith("https://")), None)
-            if url_index is not None:
-                supplied_title = " ".join(words[:url_index]).strip()
-                url = " ".join(words[url_index:]).strip()
-            else:
-                supplied_title = raw
-        if not url:
-            title = supplied_title[:180]
-            existing = await db.fetchone("SELECT id FROM stories WHERE title=?", (title,))
-            if existing:
-                sid = existing["id"]
-                note = "यह स्टोरी पहले से लाइब्रेरी में थी।"
-            else:
-                await db.execute("INSERT INTO stories(title,description) VALUES(?,?)", (title, ""))
-                saved = await db.fetchone("SELECT id FROM stories WHERE title=?", (title,))
-                sid = saved["id"]
-                note = "नाम से स्टोरी एंट्री बना दी।"
-            return await message.answer(f"✅ {note}\\n📚 <b>{escape(title)}</b>\\nStory ID: <code>{sid}</code>\\nसिर्फ नाम से कवर/विवरण अपने-आप नहीं मिलते। अगर लिंक भेजोगे तो सार्वजनिक पेज से जानकारी लेने की कोशिश करूँगा।\\nऑडियो पर reply करके: <code>/addepisode {sid} 1 एपिसोड का नाम</code>")
-        parsed = urlparse(url)
-        if parsed.scheme != "https" or parsed.hostname not in ("pocketfm.com", "www.pocketfm.com"):
-            return await message.answer("कृपया Pocket FM का https स्टोरी लिंक भेजें।")
-        try:
-            async with httpx.AsyncClient(timeout=15.0, follow_redirects=False, headers={"User-Agent": "Mozilla/5.0"}) as client:
-                response = await client.get(url)
-                response.raise_for_status()
-            parser = PocketFMMetadata()
-            parser.feed(response.text[:2000000])
-            page_title = parser.meta.get("og:title") or parser.meta.get("twitter:title") or " ".join(parser.title_text).strip()
-            page_title = re.sub(r"\s*[|—-]\s*(Audio Series|Pocket FM).*$", "", page_title, flags=re.I).strip()
-            title = (supplied_title or page_title).strip()[:180]
-            visible = " ".join(parser.visible_text)
-            description = (parser.meta.get("og:description") or parser.meta.get("twitter:description") or "").strip()
-            if not description:
-                age_index = re.search(r"Age Rating\s+(?:Loading\s*)?", visible, flags=re.I)
-                if age_index:
-                    remaining = visible[age_index.end():]
-                    description = re.split(r"Show Team|Original Author", remaining, maxsplit=1, flags=re.I)[0].strip()
-            original_description = description
-            description = await translate_description_to_hindi(description[:4500])
-            if not description and original_description:
-                description = "हिंदी अनुवाद अभी उपलब्ध नहीं है। मूल विवरण Pocket FM लिंक पर देखें।"
-            if not cover:
-                cover = next((image for image in parser.image_urls if image.startswith("https://")), "")
-            genre_match = re.search(r"Genre\s+([A-Za-z]+)", visible, flags=re.I)
-            episodes_match = re.search(r"\b([\d,]+)\s+episodes\b", visible, flags=re.I)
-            genre = genre_match.group(1).strip() if genre_match else ""
-            total_episodes = int(episodes_match.group(1).replace(",", "")) if episodes_match else None
-            status = "Completed" if re.search(r"\bCompleted\b", visible, flags=re.I) else ("Ongoing" if re.search(r"\bOngoing\b", visible, flags=re.I) else "")
-            language_match = re.search(r"Language\s+([A-Za-z][A-Za-z -]{1,30})", visible, flags=re.I)
-            language = language_match.group(1).strip() if language_match else ""
-            if not title:
-                return await message.answer("इस लिंक से स्टोरी का नाम नहीं मिला। नाम लिखकर फिर कोशिश करो।")
-            existing = await db.fetchone("SELECT id FROM stories WHERE title=?", (title,))
-            if existing:
-                await db.execute("UPDATE stories SET description=?,cover_url=?,source_url=?,genre=?,language=?,total_episodes=?,show_status=? WHERE id=?", (description, cover, url, genre, language, total_episodes, status, existing["id"]))
-                sid, note = existing["id"], "पुरानी स्टोरी की जानकारी अपडेट कर दी।"
-            else:
-                await db.execute("INSERT INTO stories(title,description,cover_url,source_url,genre,language,total_episodes,show_status) VALUES(?,?,?,?,?,?,?,?)", (title, description, cover, url, genre, language, total_episodes, status))
-                saved = await db.fetchone("SELECT id FROM stories WHERE title=?", (title,))
-                sid, note = saved["id"], "नई स्टोरी जोड़ दी।"
-            await message.answer(f"✅ {note}\\nअब नीचे स्टोरी कार्ड है। Story ID: <code>{sid}</code>\\nऑडियो जोड़ने के लिए अपनी अनुमति-प्राप्त ऑडियो पर reply करके लिखो: <code>/addepisode {sid} 1 एपिसोड का नाम</code>")
-            await show_story(message, sid, message.from_user.id)
-        except httpx.HTTPError:
-            await message.answer("Pocket FM पेज नहीं खुल पाया। लिंक जाँचो या सिर्फ नाम से एंट्री बना लो।")
-        except Exception:
-            await message.answer("जानकारी पढ़ते समय समस्या आई। /addstory से मैन्युअल जोड़ सकते हो।")
-
-    class PocketSearchLinks(HTMLParser):
-        def __init__(self):
-            super().__init__()
-            self.links = []
-            self._href = ""
-            self._text = []
-        def handle_starttag(self, tag, attrs):
-            if tag == "a":
-                attrs = dict(attrs)
-                self._href = attrs.get("href", "")
-                self._text = []
-        def handle_data(self, data):
-            if self._href:
-                self._text.append(data)
-        def handle_endtag(self, tag):
-            if tag == "a" and self._href:
-                self.links.append((self._href, " ".join(self._text).strip()))
-                self._href = ""
-                self._text = []
-
-    async def find_pocketfm_show(title: str):
-        query = f'site:pocketfm.com/show "{title}"'
-        async with httpx.AsyncClient(timeout=20.0, follow_redirects=True, headers={"User-Agent": "Mozilla/5.0"}) as client:
-            response = await client.get("https://html.duckduckgo.com/html/", params={"q": query})
-            response.raise_for_status()
-        search_parser = PocketSearchLinks()
-        search_parser.feed(response.text[:1500000])
-        wanted = {w.lower() for w in re.findall(r"[a-z0-9]+", title.lower()) if len(w) > 2}
-        candidates = []
-        for href, label in search_parser.links:
-            if "pocketfm.com/show/" not in href:
-                continue
-            if href.startswith("//"):
-                href = "https:" + href
-            if href.startswith("/"):
-                continue
-            words = {w.lower() for w in re.findall(r"[a-z0-9]+", label.lower()) if len(w) > 2}
-            score = len(wanted & words) / max(1, len(wanted))
-            candidates.append((score, href))
-        candidates.sort(reverse=True)
-        if candidates and candidates[0][0] >= 0.5:
-            return candidates[0][1]
-        return ""
+            await db.execute(
+                "INSERT INTO stories(title,description,source_url) VALUES(?,?,?)",
+                (title, description, source_url),
+            )
+            saved = await db.fetchone("SELECT id FROM stories WHERE title=?", (title,))
+            sid, note = saved["id"], "नई स्टोरी एंट्री बना दी।"
+        await message.answer(
+            f"✅ {note}\n📚 <b>{escape(title)}</b>\nStory ID: <code>{sid}</code>\n"
+            "Pocket FM का विवरण अपने-आप scrape नहीं किया जाता। अपनी अनुमति-प्राप्त ऑडियो जोड़ने के लिए "
+            f"उस पर reply करके लिखें: <code>/addepisode {sid} 1 एपिसोड का नाम</code>"
+        )
 
     @router.message(Command("storycard"))
     async def storycard_from_channel_post(message: Message, bot: Bot):
         if not await owner_msg(message): return
         source = message.reply_to_message
         if not source:
-            return await message.answer("पहले चैनल की फोटो+लिंक वाली पोस्ट बॉट को Forward करो, फिर Forward की हुई पोस्ट पर Reply करके /storycard लिखो।")
+            return await message.answer(
+                "चैनल की फोटो वाली पोस्ट को Forward करें, फिर Forward की हुई पोस्ट पर Reply करके "
+                "/storycard लिखें। वैकल्पिक विवरण: /storycard Genre | Episodes | Status | Rating | हिंदी विवरण"
+            )
         if not source.photo:
             return await message.answer("Forward की गई पोस्ट में फोटो नहीं मिली।")
         origin = getattr(source, "forward_origin", None)
         source_chat = getattr(origin, "chat", None)
         source_message_id = getattr(origin, "message_id", None)
         if not source_chat or not source_message_id:
-            return await message.answer("पोस्ट को Telegram के Forward विकल्प से भेजो, Copy/Paste मत करो।")
+            return await message.answer("पोस्ट को Telegram के Forward विकल्प से भेजें; Copy/Paste न करें।")
+
         source_caption = source.caption or ""
         urls = re.findall(r"https?://[^\s<>]+", source_caption)
-        urls.extend(entity.url for entity in (source.caption_entities or []) if getattr(entity, "url", None))
+        urls.extend(
+            entity.url for entity in (source.caption_entities or [])
+            if getattr(entity, "url", None)
+        )
         urls = list(dict.fromkeys(u.rstrip(".,;!?)\]") for u in urls))
-        play_url = next((u for u in urls if urlparse(u).hostname in ("t.me", "www.t.me", "telegram.me", "www.telegram.me")), "")
+        play_url = next(
+            (u for u in urls if urlparse(u).hostname in ("t.me", "www.t.me", "telegram.me", "www.telegram.me")),
+            "",
+        )
         if not play_url:
-            play_url = next((u for u in urls if urlparse(u).hostname not in ("pocketfm.com", "www.pocketfm.com")), "")
-        # Remove visible labels belonging to Telegram hidden text links.
-        # Their target URLs are retained separately for the Play Story button.
+            play_url = next(
+                (u for u in urls if urlparse(u).hostname not in ("pocketfm.com", "www.pocketfm.com")),
+                "",
+            )
+        if not play_url:
+            return await message.answer("चैनल का Play लिंक नहीं मिला। फोटो के caption में चैनल लिंक रखें।")
+
+        # Remove visible text belonging to hidden Telegram links, but retain their target URLs.
         caption_bytes = source_caption.encode("utf-16-le")
         spans = []
         for entity in (source.caption_entities or []):
             if getattr(entity, "url", None):
                 spans.append((entity.offset * 2, (entity.offset + entity.length) * 2))
         for span_start, span_end in sorted(spans, reverse=True):
-            caption_bytes = caption_bytes[:span_start] + (" " * ((span_end - span_start) // 2)).encode("utf-16-le") + caption_bytes[span_end:]
+            caption_bytes = (
+                caption_bytes[:span_start]
+                + (" " * ((span_end - span_start) // 2)).encode("utf-16-le")
+                + caption_bytes[span_end:]
+            )
         title_text = caption_bytes.decode("utf-16-le", errors="ignore")
-        for u in urls:
-            title_text = title_text.replace(u, " ")
-        title_text = re.sub(r"https?://\\S+", " ", title_text)
+        for url in urls:
+            title_text = title_text.replace(url, " ")
 
-        # Ignore decorative labels such as "Complete Story Click Here",
-        # including stylized Unicode lettering and emoji around the phrase.
-        def normalized_label(value: str) -> str:
+        def normalize_label(value: str) -> str:
             value = value.casefold().translate(str.maketrans({
                 "ƈ": "c", "ơ": "o", "ɱ": "m", "℘": "p", "Ɩ": "l",
                 "ɛ": "e", "ɬ": "t", "ₛ": "s", "ₜ": "t", "ₒ": "o", "ᵣ": "r",
             }))
             return re.sub(r"[^a-z]+", "", value)
 
-        kept_lines = []
-        for line in title_text.splitlines():
-            if "completestoryclickhere" in normalized_label(line):
-                continue
-            kept_lines.append(line)
-        title_text = " ".join(kept_lines)
-        title = re.sub(r"\\s+", " ", title_text).strip(" |—-:\\n\\t")
-        title = re.sub(r"^[^\\w\\u0900-\\u097F]+|[^\\w\\u0900-\\u097F]+$", "", title)
+        kept = [
+            line for line in title_text.splitlines()
+            if "completestoryclickhere" not in normalize_label(line)
+        ]
+        title = re.sub(r"\s+", " ", " ".join(kept)).strip(" |—-:\n\t")
+        title = re.sub(r"^[^\w\u0900-\u097F]+|[^\w\u0900-\u097F]+$", "", title)
         if not title:
-            return await message.answer("फोटो के caption में स्टोरी का नाम नहीं मिला। नाम और चैनल लिंक दोनों caption में होने चाहिए।")
-        if not play_url:
-            return await message.answer("चैनल का Play लिंक नहीं मिला। फोटो के caption में चैनल लिंक रखें।")
+            return await message.answer("फोटो के caption में स्टोरी का नाम नहीं मिला।")
+        if len(title) > 180:
+            title = title[:180].strip()
+
+        # Optional owner-provided metadata; no automated access to Pocket FM.
+        meta_raw = (message.text or "").partition(" ")[2].strip()
+        meta = [part.strip() for part in meta_raw.split("|", 4)] if meta_raw else []
+        genre = meta[0][:80] if len(meta) > 0 else ""
+        episodes = meta[1][:30] if len(meta) > 1 else ""
+        status = meta[2][:50] if len(meta) > 2 else ""
+        rating = meta[3][:30] if len(meta) > 3 else ""
+        description = meta[4][:3500] if len(meta) > 4 else ""
+
+        card_caption = (
+            f"📚 <b>{escape(title)}</b>\n"
+            f"🎭 Genre: <b>{escape(genre or 'मैन्युअल जानकारी बाकी')}</b>\n"
+            f"🎧 कुल एपिसोड: <b>{escape(episodes or 'मैन्युअल जानकारी बाकी')}</b>\n"
+            f"📌 स्थिति: <b>{escape(status or 'मैन्युअल जानकारी बाकी')}</b>\n"
+            f"⭐ रेटिंग: <b>{escape(rating or 'मैन्युअल जानकारी बाकी')}</b>\n"
+            "ℹ️ Pocket FM की जानकारी आधिकारिक पेज पर जाँचें।"
+        )
+        keyboard = InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(text="▶️ Play Story", url=play_url)],
+            [InlineKeyboardButton(text="🔎 Pocket FM पर खोजें", url="https://pocketfm.com/search")],
+        ])
         try:
-            pocket_url = await find_pocketfm_show(title)
-            if not pocket_url:
-                return await message.answer(f"Pocket FM पर “{escape(title)}” नाम से भरोसेमंद मैच नहीं मिला। गलत स्टोरी नहीं जोड़ूँगा।")
-            async with httpx.AsyncClient(timeout=25.0, follow_redirects=True, headers={"User-Agent": "Mozilla/5.0"}) as client:
-                response = await client.get(pocket_url)
-                response.raise_for_status()
-            parser = PocketFMMetadata()
-            parser.feed(response.text[:3000000])
-            visible = " ".join(parser.visible_text)
-            page_title = parser.meta.get("og:title") or parser.meta.get("twitter:title") or " ".join(parser.title_text).strip()
-            page_title = re.sub(r"\s*[|—-]\s*(Audio Series|Pocket FM).*$", "", page_title, flags=re.I).strip()
-            actual_title = page_title or title
-            description = (parser.meta.get("og:description") or parser.meta.get("twitter:description") or "").strip()
-            if not description:
-                age_index = re.search(r"Age Rating\s+(?:Loading\s*)?", visible, flags=re.I)
-                if age_index:
-                    description = re.split(r"Show Team|Original Author", visible[age_index.end():], maxsplit=1, flags=re.I)[0].strip()
-            if not description:
-                return await message.answer("Pocket FM पर स्टोरी मिल गई, लेकिन पूरा विवरण सार्वजनिक पेज से नहीं मिला।")
-            hindi_description = await translate_description_to_hindi(description[:4500])
-            if not hindi_description:
-                return await message.answer("स्टोरी मिली, लेकिन विवरण का हिंदी अनुवाद उपलब्ध नहीं हुआ। इसलिए अधूरा कार्ड पोस्ट नहीं किया।")
-            genre_match = re.search(r"Genre\s+([A-Za-z]+)", visible, flags=re.I)
-            episodes_match = re.search(r"([\d,]+)\s+episodes", visible, flags=re.I) or re.search(r"Total Episodes\s+([\d,]+)", visible, flags=re.I)
-            status = "Completed" if re.search(r"\bCompleted\b", visible, flags=re.I) else ("Ongoing" if re.search(r"\bOngoing\b", visible, flags=re.I) else "")
-            rating_match = re.search(r"Audience Rating\s+([0-9.]+)", visible, flags=re.I)
-            genre = genre_match.group(1).strip() if genre_match else "पेज पर उपलब्ध नहीं"
-            episodes = episodes_match.group(1) if episodes_match else "पेज पर उपलब्ध नहीं"
-            status = status or "पेज पर उपलब्ध नहीं"
-            rating = rating_match.group(1) if rating_match else "उपलब्ध नहीं"
-            card_caption = (
-                f"📚 <b>{escape(actual_title)}</b>\n"
-                f"🎭 Genre: <b>{escape(genre)}</b>\n"
-                f"🎧 कुल एपिसोड: <b>{escape(episodes)}</b>\n"
-                f"📌 स्थिति: <b>{escape(status)}</b>\n"
-                f"⭐ रेटिंग: <b>{escape(rating)}</b>\n"
-                f"🔎 Pocket FM पर मिला: <a href=\"{escape(pocket_url)}\">स्टोरी पेज</a>"
-            )
-            keyboard = InlineKeyboardMarkup(inline_keyboard=[
-                [InlineKeyboardButton(text="▶️ Play Story", url=play_url)]
-            ])
             await bot.edit_message_caption(
-                chat_id=source_chat.id, message_id=source_message_id,
-                caption=card_caption[:1024], parse_mode="HTML", reply_markup=keyboard
+                chat_id=source_chat.id,
+                message_id=source_message_id,
+                caption=card_caption[:1024],
+                parse_mode="HTML",
+                reply_markup=keyboard,
             )
-            details = (
-                f"📝 <b>{escape(actual_title)} — पूरी कहानी का विवरण</b>\n\n"
-                f"{escape(hindi_description)}\n\n"
-                f"📖 स्रोत: <a href=\"{escape(pocket_url)}\">Pocket FM</a>"
+            if description:
+                details = f"📝 <b>{escape(title)} — पूरी कहानी का विवरण</b>\n\n{escape(description)}"
+                await bot.send_message(source_chat.id, details[:3900], parse_mode="HTML")
+            else:
+                await bot.send_message(
+                    source_chat.id,
+                    f"📝 <b>{escape(title)} — पूरी कहानी का विवरण</b>\n"
+                    "Owner से अनुरोध: विवरण जोड़ने के लिए पोस्ट पर Reply करके "
+                    "<code>/storycard Genre | Episodes | Status | Rating | हिंदी विवरण</code> भेजें।",
+                    parse_mode="HTML",
+                )
+            await message.answer(
+                "✅ वही पुरानी फोटो रखी है। तुम्हारा चैनल लिंक Play Story बटन में है। "
+                "Pocket FM के लिए आधिकारिक Search बटन जोड़ा है। विवरण/एपिसोड की संख्या गलत न हो, "
+                "इसलिए उन्हें अपने-आप scrape नहीं किया; चाहो तो ऊपर दिए format में सही जानकारी भेजो।"
             )
-            await bot.send_message(source_chat.id, details[:3900], parse_mode="HTML")
-            await message.answer("✅ वही पुरानी फोटो रखी है। Pocket FM पर नाम से खोजकर मिली जानकारी लगाई और Play Story बटन में तुम्हारा चैनल लिंक रखा है।")
         except Exception as exc:
-            await message.answer("कार्ड अपडेट नहीं हुआ। बॉट को चैनल Admin बनाकर Edit Messages और Post Messages की अनुमति दो।\n" + f"कारण: <code>{escape(str(exc)[:160])}</code>")
+            await message.answer(
+                "कार्ड अपडेट नहीं हुआ। बॉट को चैनल Admin बनाकर Edit Messages और Post Messages की अनुमति दें।\n"
+                + f"कारण: <code>{escape(str(exc)[:160])}</code>"
+            )
 
     @router.message(Command("addstory"))
     async def addstory(message: Message):
