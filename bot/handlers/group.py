@@ -1,6 +1,6 @@
 from aiogram import Router, F, Bot
 from aiogram.filters import Command
-from aiogram.types import Message, ChatMemberUpdated, ChatJoinRequest, CallbackQuery, InlineKeyboardMarkup, InlineKeyboardButton, ChatPermissions
+from aiogram.types import Message, ChatMemberUpdated, ChatJoinRequest, CallbackQuery, InlineKeyboardMarkup, InlineKeyboardButton, ChatPermissions, BufferedInputFile
 from bot.db import Database
 from bot.services.moderation import ModerationService
 from bot.i18n import tr\nfrom collections import defaultdict, deque\nimport time
@@ -351,6 +351,85 @@ def build_group_router(db: Database, moderation: ModerationService) -> Router:
             await bot.unban_chat_member(message.chat.id,uid,only_if_banned=True)
             await db.log(message.chat.id,message.from_user.id,"unban",uid)
             await message.answer(f"User {uid} unbanned.")
+        except Exception as exc:
+            await message.answer(f"Telegram API error: {exc}")
+
+
+    @router.message(Command("reports"))
+    async def list_reports(message: Message, bot: Bot):
+        if not await moderation.is_admin(bot,message.chat.id,message.from_user.id): return
+        rows=await db.fetchall("SELECT id,reporter_id,message,status,created_at FROM reports WHERE chat_id=? ORDER BY id DESC LIMIT 10",(message.chat.id,))
+        if not rows: return await message.answer("No reports.")
+        text="\\n".join(f"#{r['id']} from {r['reporter_id']} [{r['status']}]: {r['message'][:180]}" for r in rows)
+        await message.answer(text)
+
+    @router.message(Command("resolve"))
+    async def resolve_report(message: Message, bot: Bot):
+        if not await moderation.is_admin(bot,message.chat.id,message.from_user.id): return
+        parts=(message.text or "").split()
+        if len(parts)<2 or not parts[1].isdigit(): return await message.answer("Usage: /resolve REPORT_ID")
+        await db.execute("UPDATE reports SET status='resolved' WHERE id=? AND chat_id=?",(int(parts[1]),message.chat.id))
+        await db.log(message.chat.id,message.from_user.id,"resolve_report",None,parts[1])
+        await message.answer("Report marked resolved.")
+
+    @router.message(Command("exportstats"))
+    async def export_stats(message: Message, bot: Bot):
+        if not await moderation.is_admin(bot,message.chat.id,message.from_user.id): return
+        import csv, io
+        rows=await db.fetchall("SELECT user_id,messages,last_seen FROM member_activity WHERE chat_id=? ORDER BY messages DESC",(message.chat.id,))
+        stream=io.StringIO()
+        writer=csv.writer(stream)
+        writer.writerow(["user_id","messages","last_seen"])
+        for row in rows: writer.writerow([row["user_id"],row["messages"],row["last_seen"]])
+        document=BufferedInputFile(stream.getvalue().encode("utf-8"),filename="group-statistics.csv")
+        await message.answer_document(document,caption="Group activity export")
+
+    @router.message(Command("purge"))
+    async def purge(message: Message, bot: Bot):
+        if not await moderation.is_admin(bot,message.chat.id,message.from_user.id): return
+        if not message.reply_to_message: return await message.answer("Reply to the first message to delete, then use /purge.")
+        start=message.reply_to_message.message_id
+        deleted=0
+        for mid in range(start,message.message_id+1):
+            try:
+                await bot.delete_message(message.chat.id,mid)
+                deleted+=1
+            except Exception:
+                continue
+        await message.answer(f"Deleted {deleted} messages.")
+
+    @router.message(Command("lockdown"))
+    async def lockdown(message: Message, bot: Bot):
+        if not await moderation.is_admin(bot,message.chat.id,message.from_user.id): return
+        try:
+            await bot.set_chat_permissions(message.chat.id,ChatPermissions(can_send_messages=False))
+            await db.log(message.chat.id,message.from_user.id,"lockdown")
+            await message.answer("Emergency lockdown enabled.")
+        except Exception as exc:
+            await message.answer(f"Telegram API error: {exc}")
+
+    @router.message(Command("unlockdown"))
+    async def unlockdown(message: Message, bot: Bot):
+        if not await moderation.is_admin(bot,message.chat.id,message.from_user.id): return
+        try:
+            await bot.set_chat_permissions(message.chat.id,ChatPermissions(
+                can_send_messages=True,can_send_audios=True,can_send_documents=True,can_send_photos=True,
+                can_send_videos=True,can_send_video_notes=True,can_send_voice_notes=True,can_send_polls=True,
+                can_send_other_messages=True,can_add_web_page_previews=True))
+            await db.log(message.chat.id,message.from_user.id,"unlockdown")
+            await message.answer("Emergency lockdown disabled.")
+        except Exception as exc:
+            await message.answer(f"Telegram API error: {exc}")
+
+    @router.message(Command("pin", "unpin"))
+    async def pin_message(message: Message, bot: Bot):
+        if not await moderation.is_admin(bot,message.chat.id,message.from_user.id): return
+        if not message.reply_to_message: return await message.answer("Reply to a message and use /pin or /unpin.")
+        try:
+            command=(message.text or "").split()[0].split("@")[0].lstrip("/")
+            if command=="pin": await bot.pin_chat_message(message.chat.id,message.reply_to_message.message_id)
+            else: await bot.unpin_chat_message(message.chat.id,message.reply_to_message.message_id)
+            await message.answer(f"Message {command}ned.")
         except Exception as exc:
             await message.answer(f"Telegram API error: {exc}")
 
