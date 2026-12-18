@@ -26,6 +26,7 @@ def build_group_router(db: Database, moderation: ModerationService) -> Router:
             "/setforward DESTINATION_CHAT_ID /removeforward DESTINATION_CHAT_ID",
             "/joinrequests auto|manual /schedule ISO8601_WITH_TIMEZONE TEXT",
             "/note (reply) TEXT /notes USER_ID /reports /resolve REPORT_ID",
+            "Owner: /broadcast TEXT /botstatus /backup",
             "/purge (reply) /lockdown /unlockdown /pin (reply) /unpin (reply) /exportstats /backup",
         ]
         await message.answer("\\n".join(commands))
