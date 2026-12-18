@@ -47,7 +47,7 @@ def build_story_router(db: Database, settings: Settings) -> Router:
         story = await db.fetchone("SELECT id FROM stories WHERE id=? AND active=1", (story_id,))
         if not story:
             return await message.answer("Story ID नहीं मिली। पहले /addstory करें।")
-        media_type = "voice" if message.reply_to_message.voice else "audio"
+        media_type = "voice" if message.reply_to_message.voice else "document" if message.reply_to_message.document else "audio"
         try:
             await db.execute(
                 "INSERT INTO story_episodes(story_id,episode_number,title,telegram_file_id,media_type) VALUES(?,?,?,?,?)",
@@ -98,10 +98,15 @@ def build_story_router(db: Database, settings: Settings) -> Router:
         if not row:
             return await query.answer("यह एपिसोड उपलब्ध नहीं है।", show_alert=True)
         caption = f"{row['story_title']} — भाग {row['episode_number']}: {row['title']}"[:1000]
-        if row["media_type"] == "voice":
-            await bot.send_voice(query.from_user.id, row["telegram_file_id"], caption=caption)
-        else:
-            await bot.send_audio(query.from_user.id, row["telegram_file_id"], caption=caption, title=row["title"][:64])
+        try:
+            if row["media_type"] == "voice":
+                await bot.send_voice(query.from_user.id, row["telegram_file_id"], caption=caption)
+            elif row["media_type"] == "document":
+                await bot.send_document(query.from_user.id, row["telegram_file_id"], caption=caption)
+            else:
+                await bot.send_audio(query.from_user.id, row["telegram_file_id"], caption=caption, title=row["title"][:64])
+        except Exception:
+            return await query.answer("ऑडियो भेज नहीं पाया। पहले बॉट को निजी चैट में /start भेजें, फिर दोबारा कोशिश करें।", show_alert=True)
         await query.answer("एपिसोड भेज दिया गया।")
 
     @router.message(Command("storyhelp"))
