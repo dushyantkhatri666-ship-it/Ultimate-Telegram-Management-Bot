@@ -123,6 +123,10 @@ class Database:
         existing_story_columns = {row["name"] for row in await story_columns.fetchall()}
         if "cover_file_id" not in existing_story_columns:
             await self.conn.execute("ALTER TABLE stories ADD COLUMN cover_file_id TEXT")
+        if "cover_url" not in existing_story_columns:
+            await self.conn.execute("ALTER TABLE stories ADD COLUMN cover_url TEXT")
+        if "source_url" not in existing_story_columns:
+            await self.conn.execute("ALTER TABLE stories ADD COLUMN source_url TEXT")
         columns = await self.conn.execute("PRAGMA table_info(chat_settings)")
         existing = {row["name"] for row in await columns.fetchall()}
         migrations = {
@@ -180,6 +184,8 @@ CREATE TABLE IF NOT EXISTS stories (
  title TEXT NOT NULL COLLATE NOCASE UNIQUE,
  description TEXT NOT NULL DEFAULT '',
  cover_file_id TEXT,
+ cover_url TEXT,
+ source_url TEXT,
  active INTEGER NOT NULL DEFAULT 1,
  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
