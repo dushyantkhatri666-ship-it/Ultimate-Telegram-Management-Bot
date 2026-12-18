@@ -4,7 +4,8 @@ from aiogram.types import Message, ChatMemberUpdated, ChatJoinRequest, CallbackQ
 from bot.db import Database
 from bot.services.moderation import ModerationService
 from bot.i18n import tr
-from collections import defaultdict, deque\nimport time
+from collections import defaultdict, deque
+import time
 
 def build_group_router(db: Database, moderation: ModerationService) -> Router:
     router = Router(name="group")
