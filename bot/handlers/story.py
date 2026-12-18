@@ -34,7 +34,6 @@ def build_story_router(db: Database, settings: Settings) -> Router:
                 [InlineKeyboardButton(text="🖼 कवर फोटो बदलें", callback_data=f"storycover:{sid}")],
                 [InlineKeyboardButton(text="🗑 पूरी स्टोरी डिलीट करें", callback_data=f"storydelete:{sid}")]
             ]
-            rows += [[InlineKeyboardButton(text=f"🗑 भाग {e['episode_number']} हटाएँ", callback_data=f"episodedelete:{e['id']}")] for e in eps[:20]]
         rows.append([InlineKeyboardButton(text="⬅️ सभी कहानियाँ", callback_data="storieshome")])
         markup = InlineKeyboardMarkup(inline_keyboard=rows)
         if s["cover_file_id"]:
