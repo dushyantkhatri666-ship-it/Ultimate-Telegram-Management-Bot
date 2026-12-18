@@ -39,6 +39,7 @@ async def main():
         BotCommand(command="storyhelp",description="Story Library help"),
         BotCommand(command="myid",description="Check Telegram ID and owner access"),
         BotCommand(command="story",description="Owner: add/import a story"),
+        BotCommand(command="storycard",description="Owner: enrich a forwarded channel photo post"),
         BotCommand(command="addstory",description="Owner: add a story"),
         BotCommand(command="addepisode",description="Owner: add an audio episode"),
         BotCommand(command="setcover",description="Owner: set story cover photo"),
