@@ -1,142 +1,209 @@
 from __future__ import annotations
-
 from aiogram import Router, Bot, F
 from aiogram.filters import Command
 from aiogram.types import Message, CallbackQuery, InlineKeyboardMarkup, InlineKeyboardButton
 from bot.db import Database
 from bot.config import Settings
 
-
 def build_story_router(db: Database, settings: Settings) -> Router:
     router = Router(name="story-library")
-
-    def is_owner(user_id: int) -> bool:
-        return user_id in settings.owner_ids
-
-    async def require_owner(message: Message) -> bool:
-        if message.from_user and is_owner(message.from_user.id):
-            return True
-        actual_id = message.from_user.id if message.from_user else "unknown"
-        await message.answer(
-            "⛔ यह Owner-only command है।\\n"
-            f"तुम्हारा Telegram ID: <code>{actual_id}</code>\\n"
-            "Railway → Variables में OWNER_IDS की value में यही numeric ID डालो, फिर redeploy करो।"
-        )
+    def is_owner(uid: int) -> bool:
+        return uid in settings.owner_ids
+    async def owner_msg(message: Message) -> bool:
+        if message.from_user and is_owner(message.from_user.id): return True
+        uid = message.from_user.id if message.from_user else "unknown"
+        await message.answer(f"⛔ Owner access नहीं मिला। Telegram ID: <code>{uid}</code>\\nOWNER_IDS में यही ID रखें।")
         return False
+    async def owner_cb(query: CallbackQuery) -> bool:
+        if is_owner(query.from_user.id): return True
+        await query.answer("यह सुविधा केवल Owner के लिए है।", show_alert=True)
+        return False
+    def parse_meta(value: str):
+        title, sep, desc = value.partition("|")
+        return title.strip(), desc.strip() if sep else ""
+
+    async def show_story(target: Message, sid: int, uid: int):
+        s = await db.fetchone("SELECT id,title,description,cover_file_id FROM stories WHERE id=? AND active=1", (sid,))
+        if not s: return await target.answer("यह कहानी उपलब्ध नहीं है।")
+        eps = await db.fetchall("SELECT id,episode_number,title FROM story_episodes WHERE story_id=? ORDER BY episode_number", (sid,))
+        text = f"📚 <b>{s['title']}</b>\\n{s['description'] or 'विवरण उपलब्ध नहीं है।'}\\n\\n🎧 कुल एपिसोड: <b>{len(eps)}</b>\\nअपना एपिसोड चुनें:"
+        rows = [[InlineKeyboardButton(text=f"▶️ भाग {e['episode_number']} — {e['title']}"[:60], callback_data=f"episode:{e['id']}")] for e in eps[:80]]
+        if is_owner(uid):
+            rows += [
+                [InlineKeyboardButton(text="✏️ स्टोरी संपादित करें", callback_data=f"storyedit:{sid}")],
+                [InlineKeyboardButton(text="🖼 कवर फोटो बदलें", callback_data=f"storycover:{sid}")],
+                [InlineKeyboardButton(text="🗑 पूरी स्टोरी डिलीट करें", callback_data=f"storydelete:{sid}")]
+            ]
+            rows += [[InlineKeyboardButton(text=f"🗑 भाग {e['episode_number']} हटाएँ", callback_data=f"episodedelete:{e['id']}")] for e in eps[:20]]
+        rows.append([InlineKeyboardButton(text="⬅️ सभी कहानियाँ", callback_data="storieshome")])
+        markup = InlineKeyboardMarkup(inline_keyboard=rows)
+        if s["cover_file_id"]:
+            await target.answer_photo(s["cover_file_id"], caption=text[:1024], reply_markup=markup)
+        else:
+            await target.answer(text, reply_markup=markup)
 
     @router.message(Command("myid"))
-    async def my_id(message: Message):
+    async def myid(message: Message):
         uid = message.from_user.id if message.from_user else "unknown"
-        configured = bool(message.from_user and is_owner(message.from_user.id))
-        await message.answer(
-            f"🆔 Telegram ID: <code>{uid}</code>\\n"
-            f"Owner access: {'✅ enabled' if configured else '❌ not enabled'}"
-        )
+        await message.answer(f"🆔 Telegram ID: <code>{uid}</code>\\nOwner access: {'✅ enabled' if message.from_user and is_owner(message.from_user.id) else '❌ not enabled'}")
 
     @router.message(Command("addstory"))
-    async def add_story(message: Message):
-        if not await require_owner(message):
-            return
-        title = (message.text or "").partition(" ")[2].strip()
-        if not title:
-            return await message.answer("उपयोग: /addstory कहानी का नाम")
+    async def addstory(message: Message):
+        if not await owner_msg(message): return
+        title, desc = parse_meta((message.text or "").partition(" ")[2].strip())
+        if not title: return await message.answer("उपयोग: /addstory कहानी का नाम | विवरण")
         try:
-            await db.execute("INSERT INTO stories(title) VALUES(?)", (title,))
+            await db.execute("INSERT INTO stories(title,description) VALUES(?,?)", (title, desc))
         except Exception:
-            row = await db.fetchone("SELECT id FROM stories WHERE title=?", (title,))
-            if row:
-                return await message.answer(f"यह कहानी पहले से है। Story ID: {row['id']}")
+            old = await db.fetchone("SELECT id FROM stories WHERE title=?", (title,))
+            if old: return await message.answer(f"यह कहानी पहले से है। Story ID: {old['id']}")
             raise
-        row = await db.fetchone("SELECT id FROM stories WHERE title=?", (title,))
-        await message.answer(f"कहानी जोड़ दी गई।\nStory ID: {row['id']}\nअब ऑडियो एपिसोड जोड़ने के लिए /addepisode {row['id']} 1 एपिसोड का नाम लिखें और इस कमांड का जवाब ऑडियो से दें।")
+        s = await db.fetchone("SELECT id FROM stories WHERE title=?", (title,))
+        await message.answer(f"✅ कहानी जोड़ दी गई। ID: <code>{s['id']}</code>\\nकवर फोटो पर reply करके /setcover {s['id']} लिखें।\\nऑडियो पर reply करके /addepisode {s['id']} 1 एपिसोड का नाम लिखें।")
+
+    @router.message(Command("setcover"))
+    async def setcover(message: Message):
+        if not await owner_msg(message): return
+        p = (message.text or "").split()
+        if len(p) != 2 or not p[1].isdigit(): return await message.answer("फोटो पर reply करके /setcover STORY_ID लिखें।")
+        if not message.reply_to_message or not message.reply_to_message.photo: return await message.answer("कवर फोटो वाले मैसेज पर reply करें।")
+        result = await db.execute("UPDATE stories SET cover_file_id=? WHERE id=? AND active=1", (message.reply_to_message.photo[-1].file_id, int(p[1])))
+        await message.answer("✅ कवर फोटो सेव हो गया।" if result else "Story ID नहीं मिली।")
+
+    @router.message(Command("editstory"))
+    async def editstory(message: Message):
+        if not await owner_msg(message): return
+        p = (message.text or "").split(maxsplit=1)
+        if len(p) < 2: return await message.answer("उपयोग: /editstory ID नया नाम | विवरण")
+        sid, sep, meta = p[1].partition(" ")
+        if not sid.isdigit() or not sep: return await message.answer("उपयोग: /editstory ID नया नाम | विवरण")
+        title, desc = parse_meta(meta)
+        if not title: return await message.answer("नाम खाली नहीं हो सकता।")
+        result = await db.execute("UPDATE stories SET title=?,description=? WHERE id=? AND active=1", (title, desc, int(sid)))
+        await message.answer("✅ स्टोरी अपडेट हो गई।" if result else "Story ID नहीं मिली।")
 
     @router.message(Command("addepisode"))
-    async def add_episode(message: Message):
-        if not await require_owner(message):
-            return
-        if not message.reply_to_message:
-            return await message.answer("किसी ऑडियो/वॉइस फाइल पर reply करके लिखें: /addepisode STORY_ID EPISODE_NUMBER Episode title")
+    async def addepisode(message: Message):
+        if not await owner_msg(message): return
+        if not message.reply_to_message: return await message.answer("ऑडियो/वॉइस/डॉक्यूमेंट पर reply करके /addepisode STORY_ID NUMBER नाम लिखें।")
         media = message.reply_to_message.audio or message.reply_to_message.document or message.reply_to_message.voice
-        if not media or not getattr(media, "file_id", None):
-            return await message.answer("Reply की गई पोस्ट में audio, voice या audio document होना चाहिए।")
-        parts = (message.text or "").split(maxsplit=3)
-        if len(parts) < 3 or not parts[1].isdigit() or not parts[2].isdigit():
-            return await message.answer("उपयोग: /addepisode STORY_ID EPISODE_NUMBER Episode title")
-        story_id, number = int(parts[1]), int(parts[2])
-        title = parts[3] if len(parts) > 3 else f"Episode {number}"
-        story = await db.fetchone("SELECT id FROM stories WHERE id=? AND active=1", (story_id,))
-        if not story:
-            return await message.answer("Story ID नहीं मिली। पहले /addstory करें।")
-        media_type = "voice" if message.reply_to_message.voice else "document" if message.reply_to_message.document else "audio"
+        if not media or not getattr(media, "file_id", None): return await message.answer("Reply की गई पोस्ट में audio, voice या document होना चाहिए।")
+        p = (message.text or "").split(maxsplit=3)
+        if len(p) < 3 or not p[1].isdigit() or not p[2].isdigit(): return await message.answer("उपयोग: /addepisode STORY_ID NUMBER नाम")
+        sid, num = int(p[1]), int(p[2])
+        if not await db.fetchone("SELECT id FROM stories WHERE id=? AND active=1", (sid,)): return await message.answer("Story ID नहीं मिली।")
+        kind = "voice" if message.reply_to_message.voice else "document" if message.reply_to_message.document else "audio"
         try:
-            await db.execute(
-                "INSERT INTO story_episodes(story_id,episode_number,title,telegram_file_id,media_type) VALUES(?,?,?,?,?)",
-                (story_id, number, title, media.file_id, media_type),
-            )
-        except Exception:
-            return await message.answer("इस कहानी में यह episode number पहले से मौजूद है।")
-        await message.answer(f"Episode {number} सुरक्षित कर दिया गया।")
+            await db.execute("INSERT INTO story_episodes(story_id,episode_number,title,telegram_file_id,media_type) VALUES(?,?,?,?,?)", (sid,num,p[3] if len(p)>3 else f"Episode {num}",media.file_id,kind))
+        except Exception: return await message.answer("यह episode number पहले से मौजूद है।")
+        await message.answer(f"✅ भाग {num} सेव हो गया।")
+
+    @router.message(Command("delstory"))
+    async def delstory(message: Message):
+        if not await owner_msg(message): return
+        p=(message.text or "").split()
+        if len(p)!=2 or not p[1].isdigit(): return await message.answer("उपयोग: /delstory STORY_ID")
+        s=await db.fetchone("SELECT title FROM stories WHERE id=?",(int(p[1]),))
+        if not s: return await message.answer("Story ID नहीं मिली।")
+        kb=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="हाँ, डिलीट करें",callback_data=f"storydelok:{p[1]}"),InlineKeyboardButton(text="रद्द करें",callback_data="storydelno")]])
+        await message.answer(f"⚠️ {s['title']} और उसके सभी एपिसोड डिलीट होंगे। पुष्टि करें:",reply_markup=kb)
+
+    @router.message(Command("delep"))
+    async def delep(message: Message):
+        if not await owner_msg(message): return
+        p=(message.text or "").split()
+        if len(p)!=3 or not p[1].isdigit() or not p[2].isdigit(): return await message.answer("उपयोग: /delep STORY_ID EPISODE_NUMBER")
+        e=await db.fetchone("SELECT id,title FROM story_episodes WHERE story_id=? AND episode_number=?",(int(p[1]),int(p[2])))
+        if not e: return await message.answer("एपिसोड नहीं मिला।")
+        kb=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="हाँ, हटाएँ",callback_data=f"epdelok:{e['id']}"),InlineKeyboardButton(text="रद्द करें",callback_data="storydelno")]])
+        await message.answer(f"भाग {p[2]} — {e['title']} हटाएँ?",reply_markup=kb)
+
+    @router.callback_query(F.data == "storydelno")
+    async def cancel_delete(q: CallbackQuery):
+        await q.answer("रद्द किया गया।")
+        if q.message: await q.message.edit_reply_markup(reply_markup=None)
+
+    @router.callback_query(F.data.startswith("storydelok:"))
+    async def confirm_story_delete(q: CallbackQuery):
+        if not await owner_cb(q): return
+        sid=int(q.data.split(":")[1])
+        n=await db.execute("DELETE FROM stories WHERE id=?",(sid,))
+        await q.answer("स्टोरी डिलीट हो गई।" if n else "स्टोरी नहीं मिली।",show_alert=True)
+        if q.message: await q.message.edit_text("🗑 स्टोरी और उसके सभी एपिसोड हटा दिए गए।" if n else "स्टोरी नहीं मिली।")
+
+    @router.callback_query(F.data.startswith("epdelok:"))
+    async def confirm_ep_delete(q: CallbackQuery):
+        if not await owner_cb(q): return
+        eid=int(q.data.split(":")[1])
+        n=await db.execute("DELETE FROM story_episodes WHERE id=?",(eid,))
+        await q.answer("एपिसोड हटा दिया गया।" if n else "एपिसोड नहीं मिला।",show_alert=True)
+        if q.message: await q.message.edit_text("🗑 एपिसोड डिलीट कर दिया गया।" if n else "एपिसोड नहीं मिला।")
+
+    @router.callback_query(F.data.startswith("storydelete:"))
+    async def ask_story_delete(q: CallbackQuery):
+        if not await owner_cb(q): return
+        sid=q.data.split(":")[1]
+        kb=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="हाँ, डिलीट करें",callback_data=f"storydelok:{sid}"),InlineKeyboardButton(text="रद्द करें",callback_data="storydelno")]])
+        await q.answer()
+        if q.message: await q.message.answer("पूरी स्टोरी और सभी एपिसोड डिलीट होंगे। पुष्टि करें:",reply_markup=kb)
+
+    @router.callback_query(F.data.startswith("episodedelete:"))
+    async def ask_ep_delete(q: CallbackQuery):
+        if not await owner_cb(q): return
+        eid=q.data.split(":")[1]
+        kb=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="हाँ, हटाएँ",callback_data=f"epdelok:{eid}"),InlineKeyboardButton(text="रद्द करें",callback_data="storydelno")]])
+        await q.answer()
+        if q.message: await q.message.answer("क्या यह एपिसोड डिलीट करना है?",reply_markup=kb)
+
+    @router.callback_query(F.data.startswith("storyedit:"))
+    async def edit_hint(q: CallbackQuery):
+        if not await owner_cb(q): return
+        sid=q.data.split(":")[1]
+        await q.answer()
+        if q.message: await q.message.answer(f"/editstory {sid} नया नाम | विवरण भेजें।")
+
+    @router.callback_query(F.data.startswith("storycover:"))
+    async def cover_hint(q: CallbackQuery):
+        if not await owner_cb(q): return
+        sid=q.data.split(":")[1]
+        await q.answer()
+        if q.message: await q.message.answer(f"नई फोटो भेजें और उस पर reply करके /setcover {sid} लिखें।")
 
     @router.message(Command("stories"))
-    async def search_stories(message: Message):
-        query = (message.text or "").partition(" ")[2].strip()
-        if query:
-            rows = await db.fetchall("SELECT id,title FROM stories WHERE active=1 AND title LIKE ? ORDER BY title LIMIT 20", (f"%{query}%",))
-        else:
-            rows = await db.fetchall("SELECT id,title FROM stories WHERE active=1 ORDER BY title LIMIT 20")
-        if not rows:
-            return await message.answer("कोई कहानी नहीं मिली।")
-        keyboard = InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(text=row["title"][:60], callback_data=f"story:{row['id']}")]
-            for row in rows
-        ])
-        await message.answer("कहानी चुनें:", reply_markup=keyboard)
+    async def stories(message: Message):
+        term=(message.text or "").partition(" ")[2].strip()
+        if term: rows=await db.fetchall("SELECT id,title FROM stories WHERE active=1 AND title LIKE ? ORDER BY title LIMIT 20",(f"%{term}%",))
+        else: rows=await db.fetchall("SELECT id,title FROM stories WHERE active=1 ORDER BY title LIMIT 20")
+        if not rows: return await message.answer("कोई कहानी नहीं मिली।")
+        kb=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text=r["title"][:60],callback_data=f"story:{r['id']}")] for r in rows])
+        await message.answer("📚 कहानी चुनें:",reply_markup=kb)
+
+    @router.callback_query(F.data == "storieshome")
+    async def stories_home(q: CallbackQuery):
+        rows=await db.fetchall("SELECT id,title FROM stories WHERE active=1 ORDER BY title LIMIT 20")
+        kb=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text=r["title"][:60],callback_data=f"story:{r['id']}")] for r in rows])
+        if q.message: await q.message.answer("📚 कहानी चुनें:",reply_markup=kb)
+        await q.answer()
 
     @router.callback_query(F.data.startswith("story:"))
-    async def show_episodes(query: CallbackQuery):
-        story_id = int(query.data.split(":", 1)[1])
-        story = await db.fetchone("SELECT title FROM stories WHERE id=? AND active=1", (story_id,))
-        if not story:
-            return await query.answer("कहानी उपलब्ध नहीं है।", show_alert=True)
-        rows = await db.fetchall("SELECT id,episode_number,title FROM story_episodes WHERE story_id=? ORDER BY episode_number LIMIT 100", (story_id,))
-        if not rows:
-            return await query.answer("इस कहानी के एपिसोड अभी उपलब्ध नहीं हैं।", show_alert=True)
-        keyboard = InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(text=f"भाग {row['episode_number']} — {row['title']}"[:60], callback_data=f"episode:{row['id']}")]
-            for row in rows
-        ])
-        await query.message.answer(f"<b>{story['title']}</b>\nएपिसोड चुनें:", reply_markup=keyboard)
-        await query.answer()
+    async def story_open(q: CallbackQuery):
+        await show_story(q.message,int(q.data.split(":")[1]),q.from_user.id)
+        await q.answer()
 
     @router.callback_query(F.data.startswith("episode:"))
-    async def send_episode(query: CallbackQuery, bot: Bot):
-        episode_id = int(query.data.split(":", 1)[1])
-        row = await db.fetchone(
-            "SELECT s.title AS story_title,e.episode_number,e.title,e.telegram_file_id,e.media_type FROM story_episodes e JOIN stories s ON s.id=e.story_id WHERE e.id=? AND s.active=1",
-            (episode_id,),
-        )
-        if not row:
-            return await query.answer("यह एपिसोड उपलब्ध नहीं है।", show_alert=True)
-        caption = f"{row['story_title']} — भाग {row['episode_number']}: {row['title']}"[:1000]
+    async def episode_send(q: CallbackQuery, bot: Bot):
+        eid=int(q.data.split(":")[1])
+        e=await db.fetchone("SELECT s.title AS story_title,e.episode_number,e.title,e.telegram_file_id,e.media_type FROM story_episodes e JOIN stories s ON s.id=e.story_id WHERE e.id=? AND s.active=1",(eid,))
+        if not e: return await q.answer("एपिसोड उपलब्ध नहीं है।",show_alert=True)
+        caption=f"{e['story_title']} — भाग {e['episode_number']}: {e['title']}"[:1000]
         try:
-            if row["media_type"] == "voice":
-                await bot.send_voice(query.from_user.id, row["telegram_file_id"], caption=caption)
-            elif row["media_type"] == "document":
-                await bot.send_document(query.from_user.id, row["telegram_file_id"], caption=caption)
-            else:
-                await bot.send_audio(query.from_user.id, row["telegram_file_id"], caption=caption, title=row["title"][:64])
-        except Exception:
-            return await query.answer("ऑडियो भेज नहीं पाया। पहले बॉट को निजी चैट में /start भेजें, फिर दोबारा कोशिश करें।", show_alert=True)
-        await query.answer("एपिसोड भेज दिया गया।")
+            if e["media_type"]=="voice": await bot.send_voice(q.from_user.id,e["telegram_file_id"],caption=caption)
+            elif e["media_type"]=="document": await bot.send_document(q.from_user.id,e["telegram_file_id"],caption=caption)
+            else: await bot.send_audio(q.from_user.id,e["telegram_file_id"],caption=caption,title=e["title"][:64])
+        except Exception: return await q.answer("पहले बॉट को निजी चैट में /start भेजें, फिर कोशिश करें।",show_alert=True)
+        await q.answer("एपिसोड भेज दिया गया।")
 
     @router.message(Command("storyhelp"))
-    async def story_help(message: Message):
-        await message.answer(
-            "📚 <b>Story Library</b>\n"
-            "/stories — सभी कहानियाँ\n"
-            "/stories कहानी का नाम — खोजें\n"
-            "एपिसोड चुनकर ऑडियो प्राप्त करें।\n\n"
-            "Admin: /addstory नाम और ऑडियो पर reply करके /addepisode STORY_ID NUMBER नाम"
-        )
-
+    async def storyhelp(message: Message):
+        await message.answer("📚 <b>STORY LIBRARY</b>\\n/stories — कहानियाँ और एपिसोड देखें।\\nOwner: /addstory नाम | विवरण\\nOwner: फोटो पर reply /setcover ID\\nOwner: ऑडियो पर reply /addepisode ID NUMBER नाम\\nOwner: /editstory ID नया नाम | विवरण\\nOwner: /delstory ID — पूरी स्टोरी हटाएँ\\nOwner: /delep ID NUMBER — एक एपिसोड हटाएँ।\\nकेवल वही सामग्री अपलोड करें जिसे साझा करने का अधिकार हो।")
     return router
