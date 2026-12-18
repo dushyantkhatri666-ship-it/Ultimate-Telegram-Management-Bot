@@ -1,4 +1,7 @@
 from __future__ import annotations
+from html.parser import HTMLParser
+from urllib.parse import urlparse
+import httpx
 from aiogram import Router, Bot, F
 from aiogram.filters import Command
 from aiogram.types import Message, CallbackQuery, InlineKeyboardMarkup, InlineKeyboardButton
@@ -23,7 +26,7 @@ def build_story_router(db: Database, settings: Settings) -> Router:
         return title.strip(), desc.strip() if sep else ""
 
     async def show_story(target: Message, sid: int, uid: int):
-        s = await db.fetchone("SELECT id,title,description,cover_file_id FROM stories WHERE id=? AND active=1", (sid,))
+        s = await db.fetchone("SELECT id,title,description,cover_file_id,cover_url FROM stories WHERE id=? AND active=1", (sid,))
         if not s: return await target.answer("यह कहानी उपलब्ध नहीं है।")
         eps = await db.fetchall("SELECT id,episode_number,title FROM story_episodes WHERE story_id=? ORDER BY episode_number", (sid,))
         text = f"📚 <b>{s['title']}</b>\\n{s['description'] or 'विवरण उपलब्ध नहीं है।'}\\n\\n🎧 कुल एपिसोड: <b>{len(eps)}</b>\\nअपना एपिसोड चुनें:"
@@ -38,6 +41,11 @@ def build_story_router(db: Database, settings: Settings) -> Router:
         markup = InlineKeyboardMarkup(inline_keyboard=rows)
         if s["cover_file_id"]:
             await target.answer_photo(s["cover_file_id"], caption=text[:1024], reply_markup=markup)
+        elif s["cover_url"]:
+            try:
+                await target.answer_photo(s["cover_url"], caption=text[:1024], reply_markup=markup)
+            except Exception:
+                await target.answer(text, reply_markup=markup)
         else:
             await target.answer(text, reply_markup=markup)
 
@@ -45,6 +53,64 @@ def build_story_router(db: Database, settings: Settings) -> Router:
     async def myid(message: Message):
         uid = message.from_user.id if message.from_user else "unknown"
         await message.answer(f"🆔 Telegram ID: <code>{uid}</code>\\nOwner access: {'✅ enabled' if message.from_user and is_owner(message.from_user.id) else '❌ not enabled'}")
+
+
+    class PocketFMMetadata(HTMLParser):
+        def __init__(self):
+            super().__init__()
+            self.meta = {}
+            self.page_title = False
+            self.title_text = []
+        def handle_starttag(self, tag, attrs):
+            attrs = dict(attrs)
+            if tag.lower() == "meta":
+                key = (attrs.get("property") or attrs.get("name") or "").lower()
+                if key in ("og:title", "og:description", "og:image", "twitter:title", "twitter:description", "twitter:image") and attrs.get("content"):
+                    self.meta.setdefault(key, attrs["content"].strip())
+            elif tag.lower() == "title":
+                self.page_title = True
+        def handle_endtag(self, tag):
+            if tag.lower() == "title":
+                self.page_title = False
+        def handle_data(self, data):
+            if self.page_title:
+                self.title_text.append(data.strip())
+
+    @router.message(Command("importstory"))
+    async def importstory(message: Message):
+        if not await owner_msg(message): return
+        parts = (message.text or "").split(maxsplit=1)
+        if len(parts) < 2:
+            return await message.answer("उपयोग: /importstory Pocket FM स्टोरी का लिंक")
+        url = parts[1].strip()
+        parsed = urlparse(url)
+        if parsed.scheme != "https" or parsed.hostname not in ("pocketfm.com", "www.pocketfm.com"):
+            return await message.answer("कृपया Pocket FM का https स्टोरी लिंक भेजें।")
+        try:
+            async with httpx.AsyncClient(timeout=15.0, follow_redirects=False, headers={"User-Agent": "Mozilla/5.0"}) as client:
+                response = await client.get(url)
+                response.raise_for_status()
+            parser = PocketFMMetadata()
+            parser.feed(response.text[:2000000])
+            title = parser.meta.get("og:title") or parser.meta.get("twitter:title") or " ".join(parser.title_text).strip()
+            description = parser.meta.get("og:description") or parser.meta.get("twitter:description") or ""
+            cover = parser.meta.get("og:image") or parser.meta.get("twitter:image") or ""
+            if not title:
+                return await message.answer("इस लिंक से स्टोरी का नाम नहीं मिला। /addstory से मैन्युअल जोड़ सकते हो।")
+            title, description = title[:180], description[:3000]
+            existing = await db.fetchone("SELECT id FROM stories WHERE title=?", (title,))
+            if existing:
+                await db.execute("UPDATE stories SET description=?,cover_url=?,source_url=? WHERE id=?", (description, cover, url, existing["id"]))
+                sid, note = existing["id"], "पुरानी स्टोरी की जानकारी अपडेट कर दी।"
+            else:
+                await db.execute("INSERT INTO stories(title,description,cover_url,source_url) VALUES(?,?,?,?)", (title, description, cover, url))
+                saved = await db.fetchone("SELECT id FROM stories WHERE title=?", (title,))
+                sid, note = saved["id"], "नई स्टोरी जोड़ दी।"
+            await message.answer(f"✅ {note}\n📚 <b>{title}</b>\nStory ID: <code>{sid}</code>\nअपनी अनुमति-प्राप्त ऑडियो पर reply करके लिखो:\n<code>/addepisode {sid} 1 एपिसोड का नाम</code>\nअगर पेज पर कवर/विवरण उपलब्ध नहीं हैं तो उन्हें मैन्युअल सेट करना होगा।")
+        except httpx.HTTPError:
+            await message.answer("Pocket FM पेज नहीं खुल पाया। लिंक जाँचो या /addstory से मैन्युअल जोड़ो।")
+        except Exception:
+            await message.answer("जानकारी पढ़ते समय समस्या आई। /addstory से मैन्युअल जोड़ सकते हो।")
 
     @router.message(Command("addstory"))
     async def addstory(message: Message):
@@ -204,5 +270,5 @@ def build_story_router(db: Database, settings: Settings) -> Router:
 
     @router.message(Command("storyhelp"))
     async def storyhelp(message: Message):
-        await message.answer("📚 <b>STORY LIBRARY</b>\\n/stories — कहानियाँ और एपिसोड देखें।\\nOwner: /addstory नाम | विवरण\\nOwner: फोटो पर reply /setcover ID\\nOwner: ऑडियो पर reply /addepisode ID NUMBER नाम\\nOwner: /editstory ID नया नाम | विवरण\\nOwner: /delstory ID — पूरी स्टोरी हटाएँ\\nOwner: /delep ID NUMBER — एक एपिसोड हटाएँ।\\nकेवल वही सामग्री अपलोड करें जिसे साझा करने का अधिकार हो।")
+        await message.answer("📚 <b>STORY LIBRARY</b>\\n/stories — कहानियाँ और एपिसोड देखें।\\nOwner: /importstory Pocket FM लिंक — नाम/विवरण/कवर लाने की कोशिश करें।\\nOwner: /addstory नाम | विवरण\\nOwner: फोटो पर reply /setcover ID\\nOwner: ऑडियो पर reply /addepisode ID NUMBER नाम\\nOwner: /editstory ID नया नाम | विवरण\\nOwner: /delstory ID — पूरी स्टोरी हटाएँ\\nOwner: /delep ID NUMBER — एक एपिसोड हटाएँ।\\nकेवल वही सामग्री अपलोड करें जिसे साझा करने का अधिकार हो।")
     return router
