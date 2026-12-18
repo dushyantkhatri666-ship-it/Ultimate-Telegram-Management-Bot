@@ -6,6 +6,10 @@ from bot.i18n import tr
 from bot.services.moderation import URL_RE, suspicious_url
 from bot.services.backup import BackupService
 from bot.dashboard import create_dashboard
+from bot.services.moderation import ModerationService
+from bot.services.scheduler import SchedulerService
+from bot.handlers.group import build_group_router
+from bot.handlers.admin import build_admin_router
 
 def test_token_validation_rejects_missing():
     s=Settings("",set(),"x","127.0.0.1",8080,"admin","pass","x"*30,"en","INFO")
@@ -68,3 +72,14 @@ async def test_dashboard_auth_and_overview(tmp_path):
         backups=await client.get("/api/backups")
         assert backups.status_code==200
     await db.close()
+
+def test_handler_routers_register():
+    db=Database(":memory:")
+    moderation=ModerationService(db)
+    settings=Settings("123:token",set(),":memory:","127.0.0.1",8080,"admin","pw","s"*32,"en","INFO")
+    backup=BackupService(":memory:")
+    group=build_group_router(db,moderation)
+    admin=build_admin_router(db,moderation,backup,settings)
+    assert group.message.handlers
+    assert group.callback_query.handlers
+    assert admin.message.handlers
