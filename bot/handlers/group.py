@@ -1,13 +1,13 @@
 from aiogram import Router, F, Bot
 from aiogram.filters import Command
-from aiogram.types import Message, ChatMemberUpdated, CallbackQuery, InlineKeyboardMarkup, InlineKeyboardButton, ChatPermissions
+from aiogram.types import Message, ChatMemberUpdated, ChatJoinRequest, CallbackQuery, InlineKeyboardMarkup, InlineKeyboardButton, ChatPermissions
 from bot.db import Database
 from bot.services.moderation import ModerationService
-from bot.i18n import tr
+from bot.i18n import tr\nfrom collections import defaultdict, deque\nimport time
 
 def build_group_router(db: Database, moderation: ModerationService) -> Router:
     router = Router(name="group")
-    captcha_answers: dict[tuple[int,int], int] = {}
+    captcha_answers: dict[tuple[int,int], int] = {}\n    join_events: dict[int, deque[float]] = defaultdict(deque)
 
     @router.message(Command("start", "help"))
     async def help_cmd(message: Message):
@@ -224,8 +224,78 @@ def build_group_router(db: Database, moderation: ModerationService) -> Router:
         await db.execute("UPDATE chat_settings SET captcha_enabled=? WHERE chat_id=?",(int(value=="on"),message.chat.id))
         await message.answer(f"Join CAPTCHA: {value}")
 
+
+    @router.message(Command("autoreply", "delreply"))
+    async def auto_reply_command(message: Message, bot: Bot):
+        if not await moderation.is_admin(bot,message.chat.id,message.from_user.id): return
+        parts=(message.text or "").split(maxsplit=2)
+        if len(parts)<2: return await message.answer("Usage: /autoreply keyword reply or /delreply keyword")
+        keyword=parts[1].casefold()
+        if parts[0].split("@")[0]=="/autoreply":
+            if len(parts)<3: return await message.answer("Usage: /autoreply keyword reply")
+            await db.execute("INSERT OR REPLACE INTO auto_replies(chat_id,keyword,reply) VALUES(?,?,?)",(message.chat.id,keyword,parts[2]))
+            await message.answer("Auto-reply saved.")
+        else:
+            await db.execute("DELETE FROM auto_replies WHERE chat_id=? AND keyword=?",(message.chat.id,keyword))
+            await message.answer("Auto-reply removed.")
+
+    @router.message(Command("setforward"))
+    async def set_forward(message: Message, bot: Bot):
+        if not await moderation.is_admin(bot,message.chat.id,message.from_user.id): return
+        parts=(message.text or "").split()
+        if len(parts)!=2 or not parts[1].lstrip("-").isdigit():
+            return await message.answer("Usage: /setforward DESTINATION_CHAT_ID")
+        destination=int(parts[1])
+        await db.execute("INSERT OR REPLACE INTO forward_rules(source_chat_id,destination_chat_id,enabled) VALUES(?,?,1)",(message.chat.id,destination))
+        await message.answer("Auto-forward rule saved. Ensure the bot can post in the destination.")
+
+    @router.message(Command("removeforward"))
+    async def remove_forward(message: Message, bot: Bot):
+        if not await moderation.is_admin(bot,message.chat.id,message.from_user.id): return
+        parts=(message.text or "").split()
+        if len(parts)!=2 or not parts[1].lstrip("-").isdigit():
+            return await message.answer("Usage: /removeforward DESTINATION_CHAT_ID")
+        await db.execute("DELETE FROM forward_rules WHERE source_chat_id=? AND destination_chat_id=?",(message.chat.id,int(parts[1])))
+        await message.answer("Auto-forward rule removed.")
+
+    @router.message(Command("joinrequests"))
+    async def join_requests_mode(message: Message, bot: Bot):
+        if not await moderation.is_admin(bot,message.chat.id,message.from_user.id): return
+        await db.setting(message.chat.id)
+        mode=(message.text or "").partition(" ")[2].strip().lower()
+        if mode not in {"auto","manual"}: return await message.answer("Usage: /joinrequests auto|manual")
+        await db.execute("UPDATE chat_settings SET join_auto_approve=? WHERE chat_id=?",(int(mode=="auto"),message.chat.id))
+        await message.answer(f"Join requests: {mode} approval.")
+
+    @router.message(Command("antiraid"))
+    async def anti_raid_toggle(message: Message, bot: Bot):
+        if not await moderation.is_admin(bot,message.chat.id,message.from_user.id): return
+        await db.setting(message.chat.id)
+        value=(message.text or "").partition(" ")[2].strip().lower()
+        if value not in {"on","off"}: return await message.answer("Usage: /antiraid on|off")
+        await db.execute("UPDATE chat_settings SET antiraid_enabled=? WHERE chat_id=?",(int(value=="on"),message.chat.id))
+        await message.answer(f"Anti-raid: {value}")
+
+    @router.chat_join_request()
+    async def process_join_request(request: ChatJoinRequest, bot: Bot):
+        row=await db.setting(request.chat.id)
+        if row["join_auto_approve"]:
+            try: await bot.approve_chat_join_request(request.chat.id,request.from_user.id)
+            except Exception: pass
+
+    @router.channel_post(F.text | F.caption)
+    async def forward_channel_post(message: Message, bot: Bot):
+        rules=await db.fetchall("SELECT destination_chat_id FROM forward_rules WHERE source_chat_id=? AND enabled=1",(message.chat.id,))
+        for rule in rules:
+            try: await message.copy_to(rule["destination_chat_id"])
+            except Exception: pass
+
     @router.message(F.text | F.caption)
     async def moderate_and_automate(message: Message, bot: Bot):
+        rules=await db.fetchall("SELECT destination_chat_id FROM forward_rules WHERE source_chat_id=? AND enabled=1",(message.chat.id,))
+        for rule in rules:
+            try: await message.copy_to(rule["destination_chat_id"])
+            except Exception: pass
         if not message.from_user or await moderation.is_admin(bot,message.chat.id,message.from_user.id):
             return
         reason = await moderation.inspect(message)
