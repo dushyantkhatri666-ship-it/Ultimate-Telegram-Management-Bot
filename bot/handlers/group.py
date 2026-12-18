@@ -307,7 +307,7 @@ def build_group_router(db: Database, moderation: ModerationService) -> Router:
             try: await bot.approve_chat_join_request(request.chat.id,request.from_user.id)
             except Exception: pass
 
-    @router.channel_post(F.text | F.caption)
+    @router.channel_post()
     async def forward_channel_post(message: Message, bot: Bot):
         rules=await db.fetchall("SELECT destination_chat_id FROM forward_rules WHERE source_chat_id=? AND enabled=1",(message.chat.id,))
         for rule in rules:
@@ -465,5 +465,23 @@ def build_group_router(db: Database, moderation: ModerationService) -> Router:
                 await message.answer(row["reply"])
                 break
 
+
+
+    @router.message()
+    async def moderate_media_and_forward(message: Message, bot: Bot):
+        rules=await db.fetchall("SELECT destination_chat_id FROM forward_rules WHERE source_chat_id=? AND enabled=1",(message.chat.id,))
+        for rule in rules:
+            try: await message.copy_to(rule["destination_chat_id"])
+            except Exception: pass
+        if not message.from_user or await moderation.is_admin(bot,message.chat.id,message.from_user.id):
+            return
+        reason=await moderation.inspect(message)
+        if reason:
+            await moderation.enforce(bot,message,reason)
+            return
+        await db.execute(
+            "INSERT INTO member_activity(chat_id,user_id,messages,last_seen) VALUES(?,?,1,CURRENT_TIMESTAMP) ON CONFLICT(chat_id,user_id) DO UPDATE SET messages=messages+1,last_seen=CURRENT_TIMESTAMP",
+            (message.chat.id,message.from_user.id),
+        )
 
     return router
