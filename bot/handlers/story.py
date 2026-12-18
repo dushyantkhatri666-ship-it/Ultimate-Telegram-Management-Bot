@@ -1,6 +1,7 @@
 from __future__ import annotations
 from html.parser import HTMLParser
 from urllib.parse import urlparse
+import re
 import httpx
 from aiogram import Router, Bot, F
 from aiogram.filters import Command
@@ -26,10 +27,10 @@ def build_story_router(db: Database, settings: Settings) -> Router:
         return title.strip(), desc.strip() if sep else ""
 
     async def show_story(target: Message, sid: int, uid: int):
-        s = await db.fetchone("SELECT id,title,description,cover_file_id,cover_url FROM stories WHERE id=? AND active=1", (sid,))
+        s = await db.fetchone("SELECT id,title,description,cover_file_id,cover_url,genre,language,total_episodes,show_status FROM stories WHERE id=? AND active=1", (sid,))
         if not s: return await target.answer("यह कहानी उपलब्ध नहीं है।")
         eps = await db.fetchall("SELECT id,episode_number,title FROM story_episodes WHERE story_id=? ORDER BY episode_number", (sid,))
-        text = f"📚 <b>{s['title']}</b>\\n{s['description'] or 'विवरण उपलब्ध नहीं है।'}\\n\\n🎧 कुल एपिसोड: <b>{len(eps)}</b>\\nअपना एपिसोड चुनें:"
+        text = f"📚 <b>{s['title']}</b>\\n\\n🎭 Genre: <b>{s['genre'] or 'उपलब्ध नहीं'}</b>\\n🌐 Language: <b>{s['language'] or 'उपलब्ध नहीं'}</b>\\n📱 Platform: <b>Pocket FM</b>\\n🔐 Access: <b>लिंक के अनुसार</b>\\n🎧 Total Episodes: <b>{s['total_episodes'] or len(eps)}</b>\\n📌 Status: <b>{s['show_status'] or 'उपलब्ध नहीं'}</b>\\n\\n📝 <b>DESCRIPTION</b>\\n{s['description'] or 'विवरण उपलब्ध नहीं है।'}\\n\\n🎵 बॉट में अपलोड किए गए एपिसोड: <b>{len(eps)}</b>\\nअपना एपिसोड चुनें:
         rows = [[InlineKeyboardButton(text=f"▶️ भाग {e['episode_number']} — {e['title']}"[:60], callback_data=f"episode:{e['id']}")] for e in eps[:80]]
         if is_owner(uid):
             rows += [
@@ -61,6 +62,7 @@ def build_story_router(db: Database, settings: Settings) -> Router:
             self.meta = {}
             self.page_title = False
             self.title_text = []
+            self.visible_text = []
         def handle_starttag(self, tag, attrs):
             attrs = dict(attrs)
             if tag.lower() == "meta":
@@ -73,8 +75,11 @@ def build_story_router(db: Database, settings: Settings) -> Router:
             if tag.lower() == "title":
                 self.page_title = False
         def handle_data(self, data):
-            if self.page_title:
-                self.title_text.append(data.strip())
+            clean = " ".join(data.split())
+            if clean:
+                self.visible_text.append(clean)
+            if self.page_title and clean:
+                self.title_text.append(clean)
 
     @router.message(Command("story"))
     async def story_command(message: Message):
@@ -116,20 +121,33 @@ def build_story_router(db: Database, settings: Settings) -> Router:
             parser = PocketFMMetadata()
             parser.feed(response.text[:2000000])
             page_title = parser.meta.get("og:title") or parser.meta.get("twitter:title") or " ".join(parser.title_text).strip()
+            page_title = re.sub(r"\\s*[|—-]\\s*(Audio Series|Pocket FM).*$", "", page_title, flags=re.I).strip()
             title = (supplied_title or page_title).strip()[:180]
             description = (parser.meta.get("og:description") or parser.meta.get("twitter:description") or "")[:3000]
+            visible = " ".join(parser.visible_text)
+            if not description:
+                match = re.search(r"Genre\\s+.*?Episodes\\s+.*?Age Rating\\s+(.+?)(?:Show Team|Original Author)", visible, flags=re.I)
+                if match:
+                    description = match.group(1).strip()[:3000]
             cover = parser.meta.get("og:image") or parser.meta.get("twitter:image") or ""
+            genre_match = re.search(r"Genre\\s+([A-Za-z][A-Za-z /-]{1,40})", visible, flags=re.I)
+            episodes_match = re.search(r"([\\d,]+)\\s+episodes", visible, flags=re.I)
+            genre = genre_match.group(1).strip() if genre_match else ""
+            total_episodes = int(episodes_match.group(1).replace(",", "")) if episodes_match else None
+            status = "Completed" if re.search(r"\\bCompleted\\b", visible, flags=re.I) else ""
+            language = ""
             if not title:
                 return await message.answer("इस लिंक से स्टोरी का नाम नहीं मिला। नाम लिखकर फिर कोशिश करो।")
             existing = await db.fetchone("SELECT id FROM stories WHERE title=?", (title,))
             if existing:
-                await db.execute("UPDATE stories SET description=?,cover_url=?,source_url=? WHERE id=?", (description, cover, url, existing["id"]))
+                await db.execute("UPDATE stories SET description=?,cover_url=?,source_url=?,genre=?,language=?,total_episodes=?,show_status=? WHERE id=?", (description, cover, url, genre, language, total_episodes, status, existing["id"]))
                 sid, note = existing["id"], "पुरानी स्टोरी की जानकारी अपडेट कर दी।"
             else:
-                await db.execute("INSERT INTO stories(title,description,cover_url,source_url) VALUES(?,?,?,?)", (title, description, cover, url))
+                await db.execute("INSERT INTO stories(title,description,cover_url,source_url,genre,language,total_episodes,show_status) VALUES(?,?,?,?,?,?,?,?)", (title, description, cover, url, genre, language, total_episodes, status))
                 saved = await db.fetchone("SELECT id FROM stories WHERE title=?", (title,))
                 sid, note = saved["id"], "नई स्टोरी जोड़ दी।"
-            await message.answer(f"✅ {note}\\n📚 <b>{title}</b>\\nStory ID: <code>{sid}</code>\\nअपनी अनुमति-प्राप्त ऑडियो पर reply करके लिखो: <code>/addepisode {sid} 1 एपिसोड का नाम</code>\\nपेज पर कवर/विवरण न मिले तो मैन्युअल सेट करना होगा।")
+            await message.answer(f"✅ {note}\\nअब नीचे स्टोरी कार्ड है। Story ID: <code>{sid}</code>\\nऑडियो जोड़ने के लिए अपनी अनुमति-प्राप्त ऑडियो पर reply करके लिखो: <code>/addepisode {sid} 1 एपिसोड का नाम</code>")
+            await show_story(message, sid, message.from_user.id)
         except httpx.HTTPError:
             await message.answer("Pocket FM पेज नहीं खुल पाया। लिंक जाँचो या सिर्फ नाम से एंट्री बना लो।")
         except Exception:
