@@ -131,6 +131,16 @@ class Database:
         await self.conn.execute("PRAGMA foreign_keys = ON")
         await self.conn.executescript(SCHEMA)
         await self.conn.executescript(STORY_SCHEMA)
+        queue_columns = await self.conn.execute("PRAGMA table_info(button_queue)")
+        existing_queue_columns = {row["name"] for row in await queue_columns.fetchall()}
+        queue_migrations = {
+            "content": "TEXT NOT NULL DEFAULT ''",
+            "entities": "TEXT NOT NULL DEFAULT '[]'",
+            "is_caption": "INTEGER NOT NULL DEFAULT 0",
+        }
+        for name, definition in queue_migrations.items():
+            if name not in existing_queue_columns:
+                await self.conn.execute(f"ALTER TABLE button_queue ADD COLUMN {name} {definition}")
         story_columns = await self.conn.execute("PRAGMA table_info(stories)")
         existing_story_columns = {row["name"] for row in await story_columns.fetchall()}
         if "cover_file_id" not in existing_story_columns:
