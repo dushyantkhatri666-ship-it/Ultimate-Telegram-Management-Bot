@@ -208,6 +208,95 @@ def build_story_router(db: Database, settings: Settings) -> Router:
         except Exception:
             await message.answer("जानकारी पढ़ते समय समस्या आई। /addstory से मैन्युअल जोड़ सकते हो।")
 
+    @router.message(Command("storycard"))
+    async def storycard_from_channel_post(message: Message, bot: Bot):
+        if not await owner_msg(message): return
+        source = message.reply_to_message
+        if not source:
+            return await message.answer("पहले अपने चैनल की फोटो+लिंक वाली पोस्ट बॉट को Forward करें, फिर उस Forward की गई पोस्ट पर Reply करके /storycard लिखें।")
+        if not source.photo:
+            return await message.answer("जिस पोस्ट पर Reply किया है उसमें फोटो नहीं मिली। चैनल की असली फोटो+लिंक वाली पोस्ट Forward करें।")
+        origin = getattr(source, "forward_origin", None)
+        source_chat = getattr(origin, "chat", None)
+        source_message_id = getattr(origin, "message_id", None)
+        if not source_chat or not source_message_id:
+            return await message.answer("यह पोस्ट चैनल से Forward की हुई पहचान में नहीं आ रही। Telegram में Forward करें, Copy/Paste न करें।")
+        source_caption = source.caption or ""
+        urls = re.findall(r"https?://[^\\s<>]+", source_caption)
+        urls = [u.rstrip(".,;!?)\\]") for u in urls]
+        story_url = next((u for u in urls if urlparse(u).hostname in ("pocketfm.com", "www.pocketfm.com")), "")
+        if not story_url:
+            return await message.answer("फोटो के नीचे Pocket FM लिंक नहीं मिला। पोस्ट में Pocket FM लिंक होना चाहिए।")
+        try:
+            async with httpx.AsyncClient(timeout=25.0, follow_redirects=True, headers={"User-Agent": "Mozilla/5.0"}) as client:
+                response = await client.get(story_url)
+                response.raise_for_status()
+            parser = PocketFMMetadata()
+            parser.feed(response.text[:3000000])
+            visible = " ".join(parser.visible_text)
+            page_title = parser.meta.get("og:title") or parser.meta.get("twitter:title") or " ".join(parser.title_text).strip()
+            page_title = re.sub(r"\\s*[|—-]\\s*(Audio Series|Pocket FM).*$", "", page_title, flags=re.I).strip()
+            title = page_title or "Pocket FM Story"
+            description = (parser.meta.get("og:description") or parser.meta.get("twitter:description") or "").strip()
+            if not description:
+                age_index = re.search(r"Age Rating\\s+(?:Loading\\s*)?", visible, flags=re.I)
+                if age_index:
+                    description = re.split(r"Show Team|Original Author", visible[age_index.end():], maxsplit=1, flags=re.I)[0].strip()
+            if not description:
+                return await message.answer("पेज खुल गया, लेकिन पूरा विवरण सार्वजनिक HTML में नहीं मिला। गलत विवरण नहीं जोड़ूँगा।")
+            hindi_description = await translate_description_to_hindi(description[:4500])
+            if not hindi_description:
+                hindi_description = description
+                translation_note = " (मूल विवरण; हिंदी अनुवाद उपलब्ध नहीं)"
+            else:
+                translation_note = ""
+            cover = parser.meta.get("og:image") or parser.meta.get("twitter:image") or ""
+            genre_match = re.search(r"Genre\\s+([A-Za-z][A-Za-z &-]{1,35})", visible, flags=re.I)
+            episodes_match = re.search(r"([\\d,]+)\\s+episodes", visible, flags=re.I) or re.search(r"Total Episodes\\s+([\\d,]+)", visible, flags=re.I)
+            status = "Completed" if re.search(r"\\bCompleted\\b", visible, flags=re.I) else ("Ongoing" if re.search(r"\\bOngoing\\b", visible, flags=re.I) else "")
+            rating_match = re.search(r"Audience Rating\\s+([0-9.]+)", visible, flags=re.I)
+            plays_match = re.search(r"Plays\\s+([0-9.MK]+)", visible, flags=re.I)
+            author_match = re.search(r"Original Author\\s+(.+?)(?:\\s+Loading|$)", visible, flags=re.I)
+            genre = genre_match.group(1).strip() if genre_match else ""
+            episodes = episodes_match.group(1) if episodes_match else ""
+            rating = rating_match.group(1) if rating_match else ""
+            plays = plays_match.group(1) if plays_match else ""
+            author = author_match.group(1).strip() if author_match else ""
+            # Keep the original channel photo untouched; edit only its caption.
+            card_caption = (
+                f"📚 <b>{title}</b>\\n"
+                f"🎭 Genre: <b>{genre or 'स्रोत पर उपलब्ध नहीं'}</b>\\n"
+                f"🎧 कुल एपिसोड: <b>{episodes or 'स्रोत पर उपलब्ध नहीं'}</b>\\n"
+                f"📌 स्थिति: <b>{status or 'स्रोत पर उपलब्ध नहीं'}</b>\\n"
+                f"⭐ रेटिंग: <b>{rating or 'उपलब्ध नहीं'}</b>\\n"
+                f"👁 Plays: <b>{plays or 'उपलब्ध नहीं'}</b>\\n"
+                f"✍️ लेखक: <b>{author or 'उपलब्ध नहीं'}</b>\\n"
+                f"🔗 <a href=\"{story_url}\">Pocket FM पर सुनें</a>"
+            )
+            if len(card_caption) > 1024:
+                card_caption = card_caption[:1000].rsplit(" ", 1)[0] + "…"
+            await bot.edit_message_caption(
+                chat_id=source_chat.id,
+                message_id=source_message_id,
+                caption=card_caption,
+                parse_mode="HTML",
+            )
+            details = (
+                f"📝 <b>{title} — पूरी कहानी का विवरण</b>\\n\\n"
+                f"{hindi_description}{translation_note}\\n\\n"
+                f"🌐 भाषा: <b>पेज पर स्पष्ट नहीं</b>\\n"
+                f"📅 जानकारी Pocket FM के सार्वजनिक पेज से ली गई।"
+            )
+            # Telegram photo captions are limited to 1024 characters; send the full synopsis below it.
+            await bot.send_message(source_chat.id, details[:3900], parse_mode="HTML")
+            await message.answer("✅ चैनल की वही फोटो सुरक्षित रखी गई है। उसके नीचे स्टोरी की जानकारी अपडेट कर दी और पूरा विवरण अलग मैसेज में भेज दिया है।")
+        except Exception as exc:
+            logging_error = str(exc)[:180]
+            await message.answer(
+                "स्टोरी कार्ड अपडेट नहीं हो पाया। जाँचें कि बॉट चैनल का Admin है और उसे Edit Messages तथा Post Messages की अनुमति है।\\n"
+                f"तकनीकी कारण: <code>{logging_error}</code>"
+            )
+
     @router.message(Command("addstory"))
     async def addstory(message: Message):
         if not await owner_msg(message): return
