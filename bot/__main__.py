@@ -51,7 +51,12 @@ async def main():
         BotCommand(command="ownerhelp",description="Owner tools and help"),
         BotCommand(command="botstatus",description="Owner: bot status"),
         BotCommand(command="backup",description="Owner: create backup"),
-        BotCommand(command="broadcast",description="Owner: broadcast message"),\n        BotCommand(command="setbutton",description="Owner: set button label"),\n        BotCommand(command="buttonqueue",description="Owner: count queued old posts"),\n        BotCommand(command="buttonizeall",description="Owner: add buttons to queued posts"),\n        BotCommand(command="buttonclear",description="Owner: clear bulk queue"),\n        BotCommand(command="buttonauto",description="Owner: toggle auto buttons"),
+        BotCommand(command="broadcast",description="Owner: broadcast message"),
+        BotCommand(command="setbutton",description="Owner: set button label"),
+        BotCommand(command="buttonqueue",description="Owner: count queued old posts"),
+        BotCommand(command="buttonizeall",description="Owner: add buttons to queued posts"),
+        BotCommand(command="buttonclear",description="Owner: clear bulk queue"),
+        BotCommand(command="buttonauto",description="Owner: toggle auto buttons"),
     ])
     import uvicorn
     app=create_dashboard(settings,db,backup)
