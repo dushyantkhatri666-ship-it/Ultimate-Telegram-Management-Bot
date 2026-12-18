@@ -12,25 +12,54 @@ def build_group_router(db: Database, moderation: ModerationService) -> Router:
     captcha_answers: dict[tuple[int,int], int] = {}
     join_events: dict[int, deque[float]] = defaultdict(deque)
 
+    def main_menu():
+        return InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(text="🛡️ Moderation", callback_data="menu:moderation"),
+             InlineKeyboardButton(text="🔐 Protection", callback_data="menu:protection")],
+            [InlineKeyboardButton(text="⚙️ Automation", callback_data="menu:automation"),
+             InlineKeyboardButton(text="👋 Community", callback_data="menu:community")],
+            [InlineKeyboardButton(text="📊 Reports & Stats", callback_data="menu:reports"),
+             InlineKeyboardButton(text="📚 Story Library", callback_data="menu:stories")],
+            [InlineKeyboardButton(text="👑 Owner Tools", callback_data="menu:owner")]
+        ])
+
+    MENU_PAGES = {
+        "moderation": ("🛡️ <b>MODERATION CENTER</b>", "Manage members with clear, audited actions.\n\n• Reply to a member: /warn [reason]\n• Reply: /mute [minutes], /unmute, /ban, /kick\n• Reply: /tempban [minutes], /resetwarnings\n• /unban USER_ID\n• /blacklist USER_ID [reason]\n• /unblacklist USER_ID\n• /warnings — check your warnings\n• /purge — reply to the first message to delete"),
+        "protection": ("🔐 <b>GROUP PROTECTION</b>", "Control spam, links and risky content.\n\n• /locklinks on|off\n• /antiflood on|off\n• /antiraid on|off\n• /captcha on|off\n• /addword WORD and /delword WORD\n• /lockmedia on|off\n• /lockstickers on|off\n• /lockforwards on|off\n• /antiduplicate on|off\n\nNote: anti-scam checks use basic URL heuristics, not a live threat-intelligence feed."),
+        "automation": ("⚙️ <b>AUTOMATION STUDIO</b>", "Automate routine group tasks.\n\n• /filter WORD REPLY — save a keyword response\n• /stop WORD — remove a filter\n• /autoreply WORD REPLY — save an auto reply\n• /delreply WORD — remove an auto reply\n• /setforward DESTINATION_CHAT_ID\n• /removeforward DESTINATION_CHAT_ID\n• /schedule ISO8601_WITH_TIMEZONE MESSAGE\n\nThe bot must be able to post in the destination chat."),
+        "community": ("👋 <b>WELCOME & COMMUNITY</b>", "Set up the group experience.\n\n• /setwelcome TEXT — use {name} for the member name\n• /setrules TEXT — save group rules\n• /rules — show current rules\n• /setlang hi or /setlang en\n• /joinrequests auto or /joinrequests manual\n• /id — show chat and user IDs"),
+        "reports": ("📊 <b>REPORTS & ANALYTICS</b>", "Review member activity and moderator work.\n\n• /report DETAILS — submit a report\n• /appeal DETAILS — submit an appeal\n• /reports — moderator report inbox\n• /resolve REPORT_ID — close a report\n• /stats — group activity summary\n• /exportstats — download CSV activity\n• /note — reply to a member with /note TEXT\n• /notes USER_ID — view saved notes\n• /pin or /unpin — reply to a message"),
+        "stories": ("📚 <b>STORY LIBRARY</b>", "Browse audio and episodes that the owner is authorized to share.\n\n• /stories — browse available stories\n• /stories KEYWORD — search titles\n• /storyhelp — full library instructions\n\nStart the bot in a private chat before requesting an episode."),
+        "owner": ("👑 <b>OWNER CONTROL ROOM</b>", "Owner-only maintenance tools.\n\n• /botstatus — database and group status\n• /backup — create a database backup\n• /broadcast MESSAGE — send to connected groups\n\nOwner commands require your numeric Telegram ID in OWNER_IDS.")
+    }
+
     @router.message(Command("start", "help"))
     async def help_cmd(message: Message):
-        commands = [
-            "Ultimate Telegram Management Bot",
-            "/id /stats /rules /report /appeal",
-            "Reply to a user: /warn /warnings /mute [minutes] /unmute /ban /kick /tempban [minutes] /resetwarnings",
-            "/unban USER_ID /blacklist USER_ID /unblacklist USER_ID",
-            "/locklinks on|off /antiflood on|off /antiraid on|off /captcha on|off",
-            "/addword WORD /delword WORD /lockmedia on|off /lockstickers on|off /lockforwards on|off /antiduplicate on|off",
-            "/setwelcome TEXT /setrules TEXT /setlang en|hi",
-            "/filter WORD REPLY /stop WORD /autoreply WORD REPLY /delreply WORD",
-            "/setforward DESTINATION_CHAT_ID /removeforward DESTINATION_CHAT_ID",
-            "/joinrequests auto|manual /schedule ISO8601_WITH_TIMEZONE TEXT",
-            "/note (reply) TEXT /notes USER_ID /reports /resolve REPORT_ID",
-            "Owner: /broadcast TEXT /botstatus /backup",
-            "/purge (reply) /lockdown /unlockdown /pin (reply) /unpin (reply) /exportstats /backup",
-            "Story Library: /stories [keyword] /storyhelp",
-        ]
-        await message.answer("\\n".join(commands))
+        await message.answer(
+            "✨ <b>ULTIMATE TELEGRAM MANAGER</b>\n"
+            "<i>Your all-in-one group command center.</i>\n\n"
+            "Choose a control panel below to explore commands and manage your community.\n\n"
+            "🟢 <b>Quick start</b>  Add me to your group, promote me with the permissions you need, then open a panel.",
+            reply_markup=main_menu()
+        )
+
+    @router.callback_query(F.data.startswith("menu:"))
+    async def menu_navigation(query: CallbackQuery):
+        page = query.data.split(":", 1)[1]
+        if page == "home":
+            text = "✨ <b>ULTIMATE TELEGRAM MANAGER</b>\n<i>Your all-in-one group command center.</i>\n\nChoose a control panel below."
+            markup = main_menu()
+        elif page in MENU_PAGES:
+            heading, body = MENU_PAGES[page]
+            text = heading + "\n\n" + body
+            markup = InlineKeyboardMarkup(inline_keyboard=[
+                [InlineKeyboardButton(text="⬅️ Main menu", callback_data="menu:home")]
+            ])
+        else:
+            return await query.answer("This menu is unavailable.", show_alert=True)
+        if query.message:
+            await query.message.edit_text(text, reply_markup=markup)
+        await query.answer()
 
     @router.message(Command("id"))
     async def id_cmd(message: Message):
