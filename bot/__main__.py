@@ -35,6 +35,8 @@ async def main():
         BotCommand(command="id",description="Show IDs"),
         BotCommand(command="stats",description="Group statistics"),
         BotCommand(command="report",description="Report an issue"),
+        BotCommand(command="stories",description="Search story audio library"),
+        BotCommand(command="storyhelp",description="Story Library help"),
     ])
     import uvicorn
     app=create_dashboard(settings,db,backup)
