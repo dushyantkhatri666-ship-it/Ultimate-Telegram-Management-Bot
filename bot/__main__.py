@@ -24,7 +24,7 @@ async def main():
     bot=Bot(settings.bot_token,default=DefaultBotProperties(parse_mode=ParseMode.HTML))
     dp=Dispatcher()
     moderation=ModerationService(db)
-    backup=BackupService(settings.database_path)
+    backup=BackupService(settings.database_path, str(Path(settings.database_path).parent / "backups"))
     scheduler=SchedulerService(db)
     dp.include_router(build_admin_router(db,moderation,backup,settings))
     dp.include_router(build_story_router(db,settings))
