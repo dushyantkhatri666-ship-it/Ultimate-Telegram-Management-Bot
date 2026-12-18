@@ -30,7 +30,7 @@ def build_story_router(db: Database, settings: Settings) -> Router:
         s = await db.fetchone("SELECT id,title,description,cover_file_id,cover_url,genre,language,total_episodes,show_status FROM stories WHERE id=? AND active=1", (sid,))
         if not s: return await target.answer("यह कहानी उपलब्ध नहीं है।")
         eps = await db.fetchall("SELECT id,episode_number,title FROM story_episodes WHERE story_id=? ORDER BY episode_number", (sid,))
-        text = f"📚 <b>{s['title']}</b>\\n\\n🎭 Genre: <b>{s['genre'] or 'उपलब्ध नहीं'}</b>\\n🌐 Language: <b>{s['language'] or 'उपलब्ध नहीं'}</b>\\n📱 Platform: <b>Pocket FM</b>\\n🔐 Access: <b>Pocket FM पर जाँचें</b>\\n🎧 Total Episodes: <b>{s['total_episodes'] or len(eps)}</b>\\n📌 Status: <b>{s['show_status'] or 'उपलब्ध नहीं'}</b>\\n\\n📝 <b>DESCRIPTION</b>\\n{s['description'] or 'विवरण उपलब्ध नहीं है।'}\\n\\n🎵 बॉट में अपलोड किए गए एपिसोड: <b>{len(eps)}</b>\\nअपना एपिसोड चुनें:
+        text = f"📚 <b>{s['title']}</b>\n\n🎭 Genre: <b>{s['genre'] or 'उपलब्ध नहीं'}</b>\n🌐 Language: <b>{s['language'] or 'उपलब्ध नहीं'}</b>\n📱 Platform: <b>Pocket FM</b>\n🔐 Access: <b>Pocket FM पर जाँचें</b>\n🎧 Total Episodes: <b>{s['total_episodes'] or len(eps)}</b>\n📌 Status: <b>{s['show_status'] or 'उपलब्ध नहीं'}</b>\n\n📝 <b>DESCRIPTION</b>\n{s['description'] or 'विवरण उपलब्ध नहीं है।'}\n\n🎵 बॉट में अपलोड किए गए एपिसोड: <b>{len(eps)}</b>\nअपना एपिसोड चुनें:"
         rows = [[InlineKeyboardButton(text=f"▶️ भाग {e['episode_number']} — {e['title']}"[:60], callback_data=f"episode:{e['id']}")] for e in eps[:80]]
         if is_owner(uid):
             rows += [
