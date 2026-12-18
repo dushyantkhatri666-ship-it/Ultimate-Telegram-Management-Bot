@@ -1,0 +1,163 @@
+from aiogram import Router, F, Bot
+from aiogram.filters import Command
+from aiogram.types import Message, ChatMemberUpdated
+from bot.db import Database
+from bot.services.moderation import ModerationService
+from bot.i18n import tr
+
+def build_group_router(db: Database, moderation: ModerationService) -> Router:
+    router = Router(name="group")
+
+    @router.message(Command("start", "help"))
+    async def help_cmd(message: Message):
+        await message.answer(
+            "Ultimate Telegram Management Bot\\n"
+            "/id – show IDs\\n/stats – group stats\\n/report reason\\n"
+            "Reply to a user's message with /warn, /mute [minutes], /ban or /kick.\\n"
+            "/locklinks on|off, /antiflood on|off, /setwelcome text, /setrules text\\n"
+            "/filter keyword reply, /stop keyword"
+        )
+
+    @router.message(Command("id"))
+    async def id_cmd(message: Message):
+        await message.answer(f"Chat ID: {message.chat.id}\\nUser ID: {message.from_user.id if message.from_user else 'unknown'}")
+
+    @router.message(Command("stats"))
+    async def stats_cmd(message: Message):
+        row = await db.fetchone("SELECT COUNT(*) AS n FROM member_activity WHERE chat_id=?", (message.chat.id,))
+        warns = await db.fetchone("SELECT COUNT(*) AS n FROM warnings WHERE chat_id=?", (message.chat.id,))
+        await message.answer(f"Tracked members: {row['n']}\\nWarnings: {warns['n']}")
+
+    @router.message(Command("report"))
+    async def report_cmd(message: Message, command: Command):
+        reason = (message.text or "").partition(" ")[2].strip() or "No details"
+        await db.execute("INSERT INTO reports(chat_id,reporter_id,message) VALUES(?,?,?)",
+                         (message.chat.id, message.from_user.id, reason))
+        await message.answer("Report sent to moderators.")
+
+    @router.message(Command("setwelcome"))
+    async def setwelcome(message: Message, bot: Bot):
+        if not await moderation.is_admin(bot, message.chat.id, message.from_user.id): return
+        value = (message.text or "").partition(" ")[2].strip()
+        await db.execute("UPDATE chat_settings SET welcome=? WHERE chat_id=?", (value, message.chat.id))
+        await message.answer("Welcome message updated.")
+
+    @router.message(Command("setrules"))
+    async def setrules(message: Message, bot: Bot):
+        if not await moderation.is_admin(bot, message.chat.id, message.from_user.id): return
+        value = (message.text or "").partition(" ")[2].strip()
+        await db.execute("UPDATE chat_settings SET rules=? WHERE chat_id=?", (value, message.chat.id))
+        await message.answer("Rules updated.")
+
+    @router.message(Command("locklinks"))
+    async def locklinks(message: Message, bot: Bot):
+        if not await moderation.is_admin(bot, message.chat.id, message.from_user.id): return
+        value = (message.text or "").partition(" ")[2].strip().lower()
+        if value not in {"on","off"}: return await message.answer("Usage: /locklinks on|off")
+        await db.execute("UPDATE chat_settings SET links_enabled=? WHERE chat_id=?", (int(value=="on"),message.chat.id))
+        await message.answer(f"Link filter: {value}")
+
+    @router.message(Command("antiflood"))
+    async def antiflood(message: Message, bot: Bot):
+        if not await moderation.is_admin(bot, message.chat.id, message.from_user.id): return
+        value = (message.text or "").partition(" ")[2].strip().lower()
+        if value not in {"on","off"}: return await message.answer("Usage: /antiflood on|off")
+        await db.execute("UPDATE chat_settings SET antiflood_enabled=? WHERE chat_id=?", (int(value=="on"),message.chat.id))
+        await message.answer(f"Anti-flood: {value}")
+
+    async def target_from_reply(message: Message):
+        if not message.reply_to_message or not message.reply_to_message.from_user:
+            await message.answer("Reply to the target user's message to use this command.")
+            return None
+        return message.reply_to_message.from_user
+
+    @router.message(Command("warn"))
+    async def warn_cmd(message: Message, bot: Bot):
+        if not await moderation.is_admin(bot,message.chat.id,message.from_user.id): return
+        target = await target_from_reply(message)
+        if not target: return
+        reason = (message.text or "").partition(" ")[2].strip() or "No reason provided"
+        count = await moderation.warn(message.chat.id,target.id,message.from_user.id,reason)
+        await db.log(message.chat.id,message.from_user.id,"warn",target.id,reason)
+        await message.answer(f"{target.full_name} warned ({count}/3).")
+        if count >= 3:
+            try: await bot.ban_chat_member(message.chat.id,target.id)
+            except Exception: pass
+
+    @router.message(Command("warnings"))
+    async def warnings_cmd(message: Message):
+        target_id = message.reply_to_message.from_user.id if message.reply_to_message and message.reply_to_message.from_user else message.from_user.id
+        row = await db.fetchone("SELECT COUNT(*) AS n FROM warnings WHERE chat_id=? AND user_id=?", (message.chat.id,target_id))
+        await message.answer(f"Warnings: {row['n']}")
+
+    @router.message(Command("ban", "kick", "mute", "unmute"))
+    async def punish_cmd(message: Message, bot: Bot):
+        if not await moderation.is_admin(bot,message.chat.id,message.from_user.id): return
+        target = await target_from_reply(message)
+        if not target: return
+        cmd = (message.text or "").split()[0].split("@")[0].lstrip("/")
+        try:
+            if cmd == "ban": await bot.ban_chat_member(message.chat.id,target.id)
+            elif cmd == "kick":
+                await bot.ban_chat_member(message.chat.id,target.id)
+                await bot.unban_chat_member(message.chat.id,target.id)
+            elif cmd == "mute":
+                from datetime import datetime, timedelta, timezone
+                from aiogram.types import ChatPermissions
+                args=(message.text or "").split()
+                minutes=max(1,min(int(args[1]) if len(args)>1 else 10,10080))
+                until=datetime.now(timezone.utc)+timedelta(minutes=minutes)
+                await bot.restrict_chat_member(message.chat.id,target.id,permissions=ChatPermissions(can_send_messages=False),until_date=until)
+            else:
+                from aiogram.types import ChatPermissions
+                await bot.restrict_chat_member(message.chat.id,target.id,permissions=ChatPermissions(can_send_messages=True,can_send_audios=True,can_send_documents=True,can_send_photos=True,can_send_videos=True,can_send_video_notes=True,can_send_voice_notes=True,can_send_polls=True,can_send_other_messages=True,can_add_web_page_previews=True))
+            await db.log(message.chat.id,message.from_user.id,cmd,target.id)
+            await message.answer(f"{cmd.title()} applied to {target.full_name}.")
+        except Exception as exc:
+            await message.answer(f"Telegram API error: {exc}")
+
+    @router.message(F.new_chat_members)
+    async def welcome(message: Message):
+        row = await db.setting(message.chat.id)
+        for member in message.new_chat_members:
+            text = row["welcome"] or tr(row["language"],"welcome",name=member.full_name)
+            await message.answer(text.replace("{name}",member.full_name))
+
+    @router.message(F.left_chat_member)
+    async def goodbye(message: Message):
+        row = await db.setting(message.chat.id)
+        await message.answer(tr(row["language"],"goodbye",name=message.left_chat_member.full_name))
+
+    @router.message(F.text | F.caption)
+    async def moderate_and_automate(message: Message, bot: Bot):
+        if not message.from_user or await moderation.is_admin(bot,message.chat.id,message.from_user.id):
+            return
+        reason = await moderation.inspect(message)
+        if reason:
+            await moderation.enforce(bot,message,reason)
+            return
+        body=(message.text or message.caption or "").lower()
+        await db.execute("INSERT INTO member_activity(chat_id,user_id,messages,last_seen) VALUES(?,?,1,CURRENT_TIMESTAMP) ON CONFLICT(chat_id,user_id) DO UPDATE SET messages=messages+1,last_seen=CURRENT_TIMESTAMP",
+                         (message.chat.id,message.from_user.id))
+        for table in ("filters","auto_replies"):
+            row=await db.fetchone(f"SELECT reply FROM {table} WHERE chat_id=? AND keyword=?", (message.chat.id,body.strip()))
+            if row:
+                await message.answer(row["reply"])
+                break
+
+    @router.message(Command("filter"))
+    async def add_filter(message: Message, bot: Bot):
+        if not await moderation.is_admin(bot,message.chat.id,message.from_user.id): return
+        parts=(message.text or "").split(maxsplit=2)
+        if len(parts)<3: return await message.answer("Usage: /filter keyword reply")
+        await db.execute("INSERT OR REPLACE INTO filters(chat_id,keyword,reply) VALUES(?,?,?)",(message.chat.id,parts[1].lower(),parts[2]))
+        await message.answer("Filter saved.")
+
+    @router.message(Command("stop"))
+    async def remove_filter(message: Message, bot: Bot):
+        if not await moderation.is_admin(bot,message.chat.id,message.from_user.id): return
+        keyword=(message.text or "").partition(" ")[2].strip().lower()
+        await db.execute("DELETE FROM filters WHERE chat_id=? AND keyword=?",(message.chat.id,keyword))
+        await message.answer("Filter removed.")
+
+    return router
