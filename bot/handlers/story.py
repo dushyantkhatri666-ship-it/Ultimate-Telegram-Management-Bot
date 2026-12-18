@@ -27,10 +27,31 @@ def build_story_router(db: Database, settings: Settings) -> Router:
         return title.strip(), desc.strip() if sep else ""
 
     async def show_story(target: Message, sid: int, uid: int):
-        s = await db.fetchone("SELECT id,title,description,cover_file_id,cover_url,genre,language,total_episodes,show_status FROM stories WHERE id=? AND active=1", (sid,))
-        if not s: return await target.answer("यह कहानी उपलब्ध नहीं है।")
-        eps = await db.fetchall("SELECT id,episode_number,title FROM story_episodes WHERE story_id=? ORDER BY episode_number", (sid,))
-        text = f"📚 <b>{s['title']}</b>\n\n🎭 Genre: <b>{s['genre'] or 'उपलब्ध नहीं'}</b>\n🌐 Language: <b>{s['language'] or 'उपलब्ध नहीं'}</b>\n📱 Platform: <b>Pocket FM</b>\n🔐 Access: <b>Pocket FM पर जाँचें</b>\n🎧 Total Episodes: <b>{s['total_episodes'] or len(eps)}</b>\n📌 Status: <b>{s['show_status'] or 'उपलब्ध नहीं'}</b>\n\n📝 <b>DESCRIPTION</b>\n{s['description'] or 'विवरण उपलब्ध नहीं है।'}\n\n🎵 बॉट में अपलोड किए गए एपिसोड: <b>{len(eps)}</b>\nअपना एपिसोड चुनें:"
+        s = await db.fetchone(
+            "SELECT id,title,description,cover_file_id,cover_url,genre,language,total_episodes,show_status FROM stories WHERE id=? AND active=1",
+            (sid,),
+        )
+        if not s:
+            return await target.answer("यह कहानी उपलब्ध नहीं है।")
+        eps = await db.fetchall(
+            "SELECT id,episode_number,title FROM story_episodes WHERE story_id=? ORDER BY episode_number",
+            (sid,),
+        )
+        total = s["total_episodes"]
+        total_text = f"{total:,}" if isinstance(total, int) and total > 0 else "Pocket FM पेज पर उपलब्ध नहीं"
+        description = (s["description"] or "Pocket FM पेज पर विवरण उपलब्ध नहीं है।").strip()[:520]
+        caption = (
+            f"📚 <b>{s['title']}</b>\n"
+            f"🎭 Genre: <b>{s['genre'] or 'पेज पर उपलब्ध नहीं'}</b>\n"
+            f"🌐 Language: <b>{s['language'] or 'पेज पर उपलब्ध नहीं'}</b>\n"
+            f"📱 Platform: <b>Pocket FM</b>\n"
+            f"🎧 Pocket FM कुल एपिसोड: <b>{total_text}</b>\n"
+            f"📌 Status: <b>{s['show_status'] or 'पेज पर उपलब्ध नहीं'}</b>\n"
+            f"🎵 बॉट में अपलोड एपिसोड: <b>{len(eps)}</b>\n"
+            f"\n📝 <b>विवरण</b>\n{description}"
+        )
+        if len(caption) > 1024:
+            caption = caption[:1000].rsplit(" ", 1)[0] + "…"
         rows = [[InlineKeyboardButton(text=f"▶️ भाग {e['episode_number']} — {e['title']}"[:60], callback_data=f"episode:{e['id']}")] for e in eps[:80]]
         if is_owner(uid):
             rows += [
@@ -41,13 +62,14 @@ def build_story_router(db: Database, settings: Settings) -> Router:
         rows.append([InlineKeyboardButton(text="⬅️ सभी कहानियाँ", callback_data="storieshome")])
         markup = InlineKeyboardMarkup(inline_keyboard=rows)
         if s["cover_file_id"]:
-            await target.answer_photo(s["cover_file_id"])
+            await target.answer_photo(s["cover_file_id"], caption=caption, reply_markup=markup)
         elif s["cover_url"]:
             try:
-                await target.answer_photo(s["cover_url"])
+                await target.answer_photo(s["cover_url"], caption=caption, reply_markup=markup)
             except Exception:
-                pass
-        await target.answer(text, reply_markup=markup)
+                await target.answer(caption, reply_markup=markup)
+        else:
+            await target.answer(caption, reply_markup=markup)
 
     @router.message(Command("myid"))
     async def myid(message: Message):
@@ -84,6 +106,26 @@ def build_story_router(db: Database, settings: Settings) -> Router:
                 self.visible_text.append(clean)
             if self.page_title and clean:
                 self.title_text.append(clean)
+
+    async def translate_description_to_hindi(client: httpx.AsyncClient, description: str) -> str:
+        if not description:
+            return ""
+        if re.search(r"[\\u0900-\\u097F]", description):
+            return description
+        try:
+            response = await client.get(
+                "https://api.mymemory.translated.net/get",
+                params={"q": description[:4500], "langpair": "en|hi"},
+            )
+            response.raise_for_status()
+            payload = response.json()
+            translated = payload.get("responseData", {}).get("translatedText", "")
+            if payload.get("responseStatus") == 200 and translated:
+                from html import unescape
+                return unescape(translated).strip()
+        except Exception:
+            pass
+        return description
 
     @router.message(Command("story"))
     async def story_command(message: Message):
@@ -127,19 +169,24 @@ def build_story_router(db: Database, settings: Settings) -> Router:
             page_title = parser.meta.get("og:title") or parser.meta.get("twitter:title") or " ".join(parser.title_text).strip()
             page_title = re.sub(r"\s*[|—-]\s*(Audio Series|Pocket FM).*$", "", page_title, flags=re.I).strip()
             title = (supplied_title or page_title).strip()[:180]
-            description = (parser.meta.get("og:description") or parser.meta.get("twitter:description") or "")[:3000]
             visible = " ".join(parser.visible_text)
+            description = (parser.meta.get("og:description") or parser.meta.get("twitter:description") or "").strip()
             if not description:
-                match = re.search(r"Genre\s+.*?Episodes\s+.*?Age Rating\s+(.+?)(?:Show Team|Original Author)", visible, flags=re.I)
-                if match:
-                    description = re.sub(r"^Loading\s*", "", match.group(1).strip(), flags=re.I)[:3000]
-            cover = parser.meta.get("og:image") or parser.meta.get("twitter:image") or (parser.image_urls[0] if parser.image_urls else "")
-            genre_match = re.search(r"Genre\s+([A-Za-z]+)", visible, flags=re.I)
-            episodes_match = re.search(r"([\d,]+)\s+episodes", visible, flags=re.I)
+                age_index = re.search(r"Age Rating\\s+(?:Loading\\s*)?", visible, flags=re.I)
+                if age_index:
+                    remaining = visible[age_index.end():]
+                    description = re.split(r"Show Team|Original Author", remaining, maxsplit=1, flags=re.I)[0].strip()
+            description = await translate_description_to_hindi(client, description[:4500])
+            cover = parser.meta.get("og:image") or parser.meta.get("twitter:image") or ""
+            if not cover:
+                cover = next((image for image in parser.image_urls if image.startswith("https://")), "")
+            genre_match = re.search(r"Genre\\s+([A-Za-z][A-Za-z /-]{1,35})", visible, flags=re.I)
+            episodes_match = re.search(r"\\b([\\d,]+)\\s+episodes\\b", visible, flags=re.I)
             genre = genre_match.group(1).strip() if genre_match else ""
             total_episodes = int(episodes_match.group(1).replace(",", "")) if episodes_match else None
-            status = "Completed" if re.search(r"\bCompleted\b", visible, flags=re.I) else ""
-            language = ""
+            status = "Completed" if re.search(r"\\bCompleted\\b", visible, flags=re.I) else ("Ongoing" if re.search(r"\\bOngoing\\b", visible, flags=re.I) else "")
+            language_match = re.search(r"Language\\s+([A-Za-z][A-Za-z -]{1,30})", visible, flags=re.I)
+            language = language_match.group(1).strip() if language_match else ""
             if not title:
                 return await message.answer("इस लिंक से स्टोरी का नाम नहीं मिला। नाम लिखकर फिर कोशिश करो।")
             existing = await db.fetchone("SELECT id FROM stories WHERE title=?", (title,))
