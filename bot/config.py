@@ -28,6 +28,7 @@ class Settings:
     dashboard_secret: str
     default_language: str
     log_level: str
+    dashboard_cookie_secure: bool = False
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -45,11 +46,14 @@ class Settings:
             dashboard_secret=secret,
             default_language=os.getenv("DEFAULT_LANGUAGE", "en"),
             log_level=os.getenv("LOG_LEVEL", "INFO"),
+            dashboard_cookie_secure=os.getenv("DASHBOARD_COOKIE_SECURE", "false").strip().lower() in {"1", "true", "yes", "on"},
         )
 
     def validate_runtime(self) -> None:
         if not self.bot_token or ":" not in self.bot_token:
             raise ValueError("BOT_TOKEN is missing or invalid. Set it in .env.")
+        if not self.owner_ids:
+            raise ValueError("Set at least one Telegram numeric user ID in OWNER_IDS.")
         if len(self.dashboard_secret) < 24:
             raise ValueError("DASHBOARD_SECRET must contain at least 24 characters.")
         if not self.dashboard_password or self.dashboard_password == "change-this-password":
