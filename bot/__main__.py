@@ -8,7 +8,10 @@ from aiogram.types import BotCommand
 from bot.config import Settings
 from bot.db import Database
 from bot.services.moderation import ModerationService
+from bot.services.backup import BackupService
+from bot.services.scheduler import SchedulerService
 from bot.handlers.group import build_group_router
+from bot.handlers.admin import build_admin_router
 from bot.dashboard import create_dashboard
 
 async def main():
@@ -20,6 +23,9 @@ async def main():
     bot=Bot(settings.bot_token,default=DefaultBotProperties(parse_mode=ParseMode.HTML))
     dp=Dispatcher()
     moderation=ModerationService(db)
+    backup=BackupService(settings.database_path)
+    scheduler=SchedulerService(db)
+    dp.include_router(build_admin_router(db,moderation,backup,settings))
     dp.include_router(build_group_router(db,moderation))
     await bot.set_my_commands([
         BotCommand(command="start",description="Start / help"),
@@ -32,9 +38,13 @@ async def main():
     app=create_dashboard(settings,db)
     server=uvicorn.Server(uvicorn.Config(app,host=settings.dashboard_host,port=settings.dashboard_port,log_level="info"))
     dashboard_task=asyncio.create_task(server.serve())
+    scheduler_task=asyncio.create_task(scheduler.run(bot))
     try:
         await dp.start_polling(bot,allowed_updates=dp.resolve_used_update_types())
     finally:
+        scheduler.stop()
+        scheduler_task.cancel()
+        await asyncio.gather(scheduler_task, return_exceptions=True)
         server.should_exit=True
         await dashboard_task
         await bot.session.close()
