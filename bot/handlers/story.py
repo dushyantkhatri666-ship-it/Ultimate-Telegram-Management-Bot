@@ -76,12 +76,12 @@ def build_story_router(db: Database, settings: Settings) -> Router:
             if self.page_title:
                 self.title_text.append(data.strip())
 
-    @router.message(Command("importstory"))
+    @router.message(Command("story"))
     async def importstory(message: Message):
         if not await owner_msg(message): return
         raw = (message.text or "").partition(" ")[2].strip()
         if not raw:
-            return await message.answer("तीन तरीके:\\n/importstory कहानी का नाम\\n/importstory Pocket FM लिंक\\n/importstory कहानी का नाम | Pocket FM लिंक")
+            return await message.answer("तीन तरीके:\\n/story कहानी का नाम\\n/story Pocket FM लिंक\\n/story कहानी का नाम | Pocket FM लिंक")
         supplied_title = ""
         url = ""
         if "|" in raw:
@@ -293,5 +293,5 @@ def build_story_router(db: Database, settings: Settings) -> Router:
 
     @router.message(Command("storyhelp"))
     async def storyhelp(message: Message):
-        await message.answer("📚 <b>STORY LIBRARY</b>\\n/stories — कहानियाँ और एपिसोड देखें।\\nOwner: /importstory नाम, लिंक, या नाम | लिंक — स्टोरी जोड़ें/जानकारी लाएँ।\\nOwner: /addstory नाम | विवरण\\nOwner: फोटो पर reply /setcover ID\\nOwner: ऑडियो पर reply /addepisode ID NUMBER नाम\\nOwner: /editstory ID नया नाम | विवरण\\nOwner: /delstory ID — पूरी स्टोरी हटाएँ\\nOwner: /delep ID NUMBER — एक एपिसोड हटाएँ।\\nकेवल वही सामग्री अपलोड करें जिसे साझा करने का अधिकार हो।")
+        await message.answer("📚 <b>STORY LIBRARY</b>\\n/stories — कहानियाँ और एपिसोड देखें।\\nOwner: /story नाम, लिंक, या नाम | लिंक — स्टोरी जोड़ें/जानकारी लाएँ।\\nOwner: /addstory नाम | विवरण\\nOwner: फोटो पर reply /setcover ID\\nOwner: ऑडियो पर reply /addepisode ID NUMBER नाम\\nOwner: /editstory ID नया नाम | विवरण\\nOwner: /delstory ID — पूरी स्टोरी हटाएँ\\nOwner: /delep ID NUMBER — एक एपिसोड हटाएँ।\\nकेवल वही सामग्री अपलोड करें जिसे साझा करने का अधिकार हो।")
     return router
