@@ -10,6 +10,7 @@ from bot.services.moderation import ModerationService
 from bot.services.scheduler import SchedulerService
 from bot.handlers.group import build_group_router
 from bot.handlers.admin import build_admin_router
+from bot.handlers.story import build_story_router
 
 def test_token_validation_rejects_missing():
     s=Settings("",set(),"x","127.0.0.1",8080,"admin","pass","x"*30,"en","INFO")
@@ -100,3 +101,6 @@ def test_handler_routers_register():
     assert group.message.handlers
     assert group.callback_query.handlers
     assert admin.message.handlers
+    story = build_story_router(db, settings)
+    assert story.message.handlers
+    assert story.callback_query.handlers
