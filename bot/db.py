@@ -165,3 +165,25 @@ class Database:
             "INSERT INTO admin_logs(chat_id,admin_id,action,target_id,details) VALUES(?,?,?,?,?)",
             (chat_id, admin_id, action, target_id, details),
         )
+
+
+# Authorized audio library: only Telegram file_ids for content the owner may distribute.
+STORY_SCHEMA = """
+CREATE TABLE IF NOT EXISTS stories (
+ id INTEGER PRIMARY KEY AUTOINCREMENT,
+ title TEXT NOT NULL COLLATE NOCASE UNIQUE,
+ description TEXT NOT NULL DEFAULT '',
+ active INTEGER NOT NULL DEFAULT 1,
+ created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS story_episodes (
+ id INTEGER PRIMARY KEY AUTOINCREMENT,
+ story_id INTEGER NOT NULL REFERENCES stories(id) ON DELETE CASCADE,
+ episode_number INTEGER NOT NULL,
+ title TEXT NOT NULL DEFAULT '',
+ telegram_file_id TEXT NOT NULL,
+ media_type TEXT NOT NULL DEFAULT 'audio',
+ created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+ UNIQUE(story_id, episode_number)
+);
+"""
