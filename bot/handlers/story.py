@@ -13,9 +13,29 @@ def build_story_router(db: Database, settings: Settings) -> Router:
     def is_owner(user_id: int) -> bool:
         return user_id in settings.owner_ids
 
+    async def require_owner(message: Message) -> bool:
+        if message.from_user and is_owner(message.from_user.id):
+            return True
+        actual_id = message.from_user.id if message.from_user else "unknown"
+        await message.answer(
+            "⛔ यह Owner-only command है।\\n"
+            f"तुम्हारा Telegram ID: <code>{actual_id}</code>\\n"
+            "Railway → Variables में OWNER_IDS की value में यही numeric ID डालो, फिर redeploy करो।"
+        )
+        return False
+
+    @router.message(Command("myid"))
+    async def my_id(message: Message):
+        uid = message.from_user.id if message.from_user else "unknown"
+        configured = bool(message.from_user and is_owner(message.from_user.id))
+        await message.answer(
+            f"🆔 Telegram ID: <code>{uid}</code>\\n"
+            f"Owner access: {'✅ enabled' if configured else '❌ not enabled'}"
+        )
+
     @router.message(Command("addstory"))
     async def add_story(message: Message):
-        if not message.from_user or not is_owner(message.from_user.id):
+        if not await require_owner(message):
             return
         title = (message.text or "").partition(" ")[2].strip()
         if not title:
@@ -32,7 +52,7 @@ def build_story_router(db: Database, settings: Settings) -> Router:
 
     @router.message(Command("addepisode"))
     async def add_episode(message: Message):
-        if not message.from_user or not is_owner(message.from_user.id):
+        if not await require_owner(message):
             return
         if not message.reply_to_message:
             return await message.answer("किसी ऑडियो/वॉइस फाइल पर reply करके लिखें: /addepisode STORY_ID EPISODE_NUMBER Episode title")
