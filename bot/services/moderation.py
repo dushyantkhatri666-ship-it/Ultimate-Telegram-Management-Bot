@@ -1,12 +1,24 @@
 from __future__ import annotations
-import re, time
+import hashlib, re, time
 from collections import defaultdict, deque
+from urllib.parse import urlparse
 from aiogram import Bot
 from aiogram.types import Message
 from bot.db import Database
 
-URL_RE = re.compile(r"(https?://|t\.me/|www\.)", re.I)
-BAD_WORDS: set[str] = set()
+URL_RE = re.compile(r"(https?://[^\\s]+|www\\.[^\\s]+|t\\.me/[^\\s]+)", re.I)
+SHORTENERS = {"bit.ly","tinyurl.com","t.co","cutt.ly","is.gd","rb.gy","rebrand.ly","ow.ly"}
+
+def suspicious_url(text: str) -> bool:
+    for raw in URL_RE.findall(text):
+        candidate = raw if "://" in raw else "https://" + raw
+        try:
+            host = (urlparse(candidate).hostname or "").lower()
+        except ValueError:
+            return True
+        if host in SHORTENERS or host.startswith("xn--") or "@" in raw:
+            return True
+    return False
 
 class ModerationService:
     def __init__(self, db: Database):
@@ -25,12 +37,31 @@ class ModerationService:
             return None
         chat_id, user_id = message.chat.id, message.from_user.id
         row = await self.db.setting(chat_id)
-        black = await self.db.fetchone("SELECT 1 FROM blacklist WHERE chat_id=? AND user_id=?", (chat_id,user_id))
-        if black:
+        if await self.db.fetchone("SELECT 1 FROM blacklist WHERE chat_id=? AND user_id=?", (chat_id,user_id)):
             return "blacklist"
         body = message.text or message.caption or ""
         if row["links_enabled"] and URL_RE.search(body):
             return "link"
+        if row["antiscam_enabled"] and suspicious_url(body):
+            return "suspicious_link"
+        words = await self.db.fetchall("SELECT word FROM word_filters WHERE chat_id=?", (chat_id,))
+        lowered = body.casefold()
+        if any(item["word"].casefold() in lowered for item in words if item["word"]):
+            return "word_filter"
+        if row["media_enabled"] and any((message.photo,message.video,message.document,message.audio,message.voice,message.animation,message.video_note)):
+            return "media"
+        if row["stickers_enabled"] and message.sticker:
+            return "sticker"
+        if row["forwards_enabled"] and message.forward_origin:
+            return "forward"
+        if body and row["duplicate_enabled"]:
+            await self.db.execute("DELETE FROM message_fingerprints WHERE created_at < datetime('now','-30 seconds')")
+            fingerprint = hashlib.sha256(body.strip().casefold().encode()).hexdigest()
+            inserted = await self.db.execute(
+                "INSERT OR IGNORE INTO message_fingerprints(chat_id,user_id,fingerprint) VALUES(?,?,?)",
+                (chat_id,user_id,fingerprint))
+            if inserted == 0:
+                return "duplicate"
         if row["antiflood_enabled"]:
             key = (chat_id,user_id); now = time.monotonic(); q = self.recent[key]
             while q and now-q[0] > 8: q.popleft()
@@ -45,8 +76,10 @@ class ModerationService:
         except Exception:
             pass
         if reason == "blacklist" and message.from_user:
-            try: await bot.ban_chat_member(message.chat.id, message.from_user.id)
-            except Exception: pass
+            try:
+                await bot.ban_chat_member(message.chat.id, message.from_user.id)
+            except Exception:
+                pass
 
     async def warn(self, chat_id: int, user_id: int, admin_id: int, reason: str) -> int:
         await self.db.execute("INSERT INTO warnings(chat_id,user_id,reason,admin_id) VALUES(?,?,?,?)",
