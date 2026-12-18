@@ -127,6 +127,15 @@ class Database:
             await self.conn.execute("ALTER TABLE stories ADD COLUMN cover_url TEXT")
         if "source_url" not in existing_story_columns:
             await self.conn.execute("ALTER TABLE stories ADD COLUMN source_url TEXT")
+        story_migrations = {
+            "genre": "TEXT",
+            "language": "TEXT",
+            "total_episodes": "INTEGER",
+            "show_status": "TEXT",
+        }
+        for name, definition in story_migrations.items():
+            if name not in existing_story_columns:
+                await self.conn.execute(f"ALTER TABLE stories ADD COLUMN {name} {definition}")
         columns = await self.conn.execute("PRAGMA table_info(chat_settings)")
         existing = {row["name"] for row in await columns.fetchall()}
         migrations = {
@@ -186,6 +195,10 @@ CREATE TABLE IF NOT EXISTS stories (
  cover_file_id TEXT,
  cover_url TEXT,
  source_url TEXT,
+ genre TEXT,
+ language TEXT,
+ total_episodes INTEGER,
+ show_status TEXT,
  active INTEGER NOT NULL DEFAULT 1,
  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
