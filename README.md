@@ -66,6 +66,7 @@ Add the bot to your group and promote it with only the permissions it needs: del
 - `/report reason`, `/stats`
 
 Story Library commands:
+- Owner: forward a channel post containing a photo and Pocket FM link to the bot, reply to that forwarded post with `/storycard`; the bot edits the original channel post caption (photo remains unchanged) and posts the longer synopsis immediately after it. The bot must be a channel admin with Edit Messages and Post Messages rights.
 - Owner: `/story Story name` — create a story entry by name; `/story https://www.pocketfm.com/...` — import public page metadata; `/story Story name | https://www.pocketfm.com/...` — save the supplied name and try to import description/cover. Name-only mode creates the library entry but cannot guarantee automatic cover/description discovery.
 - `/stories [keyword]` — browse or search the authorized audio library.
 - `/storyhelp` — show Story Library help.
