@@ -10,7 +10,7 @@ A modular, AI-free Telegram group and channel management bot built with Python, 
 - Persistent group settings, moderation logs, reports, user notes and scheduled posts.
 - FastAPI dashboard with signed-cookie login, health, group overview, admin logs and authenticated database backup endpoints.
 - English/Hindi message catalog, Docker support and tests.
-- Integrated Story Library: import public Pocket FM story title/description/cover metadata when exposed by the public page, search stories, browse numbered episodes, and deliver owner-uploaded Telegram audio/voice/document files using Telegram file IDs.
+- Integrated Story Library: create and browse story entries, preserve owner-provided channel links, display owner-verified metadata, and deliver owner-uploaded Telegram audio/voice/document files using Telegram file IDs.
 
 Some planned Ultimate features are not implemented yet: PostgreSQL backend, RSS/YouTube feeds, a complete channel publishing/management UI, full dashboard-based settings editing, backup restore workflow, multi-group broadcast, birthday automation, member inactivity reports and full appeal review UI. Anti-scam detection currently uses URL heuristics and a small known-shortener list; it is not a threat-intelligence service. CAPTCHA answers are held in memory, so pending verification challenges are lost on bot restart. These limitations are stated explicitly rather than represented as finished features.
 
@@ -66,14 +66,15 @@ Add the bot to your group and promote it with only the permissions it needs: del
 - `/report reason`, `/stats`
 
 Story Library commands:
-- Owner: forward a channel post containing a photo and Pocket FM link to the bot, reply to that forwarded post with `/storycard`; the bot edits the original channel post caption (photo remains unchanged) and posts the longer synopsis immediately after it. The bot must be a channel admin with Edit Messages and Post Messages rights.
-- Owner: `/story Story name` — create a story entry by name; `/story https://www.pocketfm.com/...` — import public page metadata; `/story Story name | https://www.pocketfm.com/...` — save the supplied name and try to import description/cover. Name-only mode creates the library entry but cannot guarantee automatic cover/description discovery.
+- Owner: forward a channel post containing a photo and your channel link to the bot, then reply to the forwarded post with `/storycard`. The bot keeps the same photo, updates its caption, and adds `Play Story` (your original channel link) plus an official Pocket FM Search link. It can also post a longer synopsis supplied by the owner. The bot must be a channel admin with Edit Messages and Post Messages rights.
+- Optional owner metadata format: reply to the forwarded post with `/storycard Genre | Episodes | Status | Rating | Hindi description`.
+- Owner: `/story Story name | Pocket FM link | Description` — create/update a library entry using information supplied by the owner. The bot does not automatically scrape Pocket FM.
 - `/stories [keyword]` — browse or search the authorized audio library.
 - `/storyhelp` — show Story Library help.
 - Owner only: `/addstory Story title` — create a story entry.
 - Owner only: reply to an audio, voice, or document message with `/addepisode STORY_ID EPISODE_NUMBER Episode title` — add an episode.
 
-Only upload audio you own or are licensed to distribute. This feature does not fetch, unlock, rip, or redistribute protected Pocket FM or other subscription content. The Pocket FM import reads only publicly exposed page metadata; episode audio must be uploaded by the owner and must be owned or licensed for distribution. Users should start the bot in private chat before requesting an episode so Telegram allows delivery.
+Only upload audio you own or are licensed to distribute. This feature does not fetch, unlock, rip, scrape, or redistribute Pocket FM or other subscription content. Verify Pocket FM story details manually and provide them to the bot; episode audio must be uploaded by the owner and must be owned or licensed for distribution. Users should start the bot in private chat before requesting an episode so Telegram allows delivery.
 
 For moderation commands, reply to the target user's message to avoid ambiguous username resolution.
 
