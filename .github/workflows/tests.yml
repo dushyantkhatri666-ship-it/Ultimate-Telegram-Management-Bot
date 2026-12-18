@@ -15,3 +15,5 @@ jobs:
       - run: pytest -q
         env:
           PYTHONPATH: .
+      - name: Build deployment Docker image
+        run: docker build -t ultimate-telegram-management-bot:test .
