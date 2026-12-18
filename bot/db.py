@@ -1,52 +1,109 @@
 from __future__ import annotations
-import os
 from pathlib import Path
 import aiosqlite
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS chat_settings (
- chat_id INTEGER PRIMARY KEY, language TEXT NOT NULL DEFAULT 'en',
- welcome TEXT, rules TEXT, links_enabled INTEGER NOT NULL DEFAULT 0,
- antiflood_enabled INTEGER NOT NULL DEFAULT 1, captcha_enabled INTEGER NOT NULL DEFAULT 0,
- slow_mode_seconds INTEGER NOT NULL DEFAULT 0, duplicate_enabled INTEGER NOT NULL DEFAULT 1, media_enabled INTEGER NOT NULL DEFAULT 0, stickers_enabled INTEGER NOT NULL DEFAULT 0, forwards_enabled INTEGER NOT NULL DEFAULT 0, antiscam_enabled INTEGER NOT NULL DEFAULT 1, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+ chat_id INTEGER PRIMARY KEY,
+ language TEXT NOT NULL DEFAULT 'en',
+ welcome TEXT,
+ rules TEXT,
+ links_enabled INTEGER NOT NULL DEFAULT 0,
+ antiflood_enabled INTEGER NOT NULL DEFAULT 1,
+ captcha_enabled INTEGER NOT NULL DEFAULT 0,
+ join_auto_approve INTEGER NOT NULL DEFAULT 0,
+ antiraid_enabled INTEGER NOT NULL DEFAULT 0,
+ slow_mode_seconds INTEGER NOT NULL DEFAULT 0,
+ duplicate_enabled INTEGER NOT NULL DEFAULT 1,
+ media_enabled INTEGER NOT NULL DEFAULT 0,
+ stickers_enabled INTEGER NOT NULL DEFAULT 0,
+ forwards_enabled INTEGER NOT NULL DEFAULT 0,
+ antiscam_enabled INTEGER NOT NULL DEFAULT 1,
+ updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 CREATE TABLE IF NOT EXISTS warnings (
- id INTEGER PRIMARY KEY AUTOINCREMENT, chat_id INTEGER NOT NULL, user_id INTEGER NOT NULL,
- reason TEXT NOT NULL, admin_id INTEGER, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+ id INTEGER PRIMARY KEY AUTOINCREMENT,
+ chat_id INTEGER NOT NULL,
+ user_id INTEGER NOT NULL,
+ reason TEXT NOT NULL,
+ admin_id INTEGER,
+ created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 CREATE TABLE IF NOT EXISTS blacklist (
- chat_id INTEGER NOT NULL, user_id INTEGER NOT NULL, reason TEXT NOT NULL DEFAULT '',
- created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY(chat_id,user_id)
+ chat_id INTEGER NOT NULL,
+ user_id INTEGER NOT NULL,
+ reason TEXT NOT NULL DEFAULT '',
+ created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+ PRIMARY KEY(chat_id,user_id)
 );
 CREATE TABLE IF NOT EXISTS filters (
- chat_id INTEGER NOT NULL, keyword TEXT NOT NULL, reply TEXT NOT NULL,
+ chat_id INTEGER NOT NULL,
+ keyword TEXT NOT NULL,
+ reply TEXT NOT NULL,
  PRIMARY KEY(chat_id,keyword)
 );
 CREATE TABLE IF NOT EXISTS auto_replies (
- chat_id INTEGER NOT NULL, keyword TEXT NOT NULL, reply TEXT NOT NULL,
+ chat_id INTEGER NOT NULL,
+ keyword TEXT NOT NULL,
+ reply TEXT NOT NULL,
  PRIMARY KEY(chat_id,keyword)
 );
 CREATE TABLE IF NOT EXISTS user_notes (
- chat_id INTEGER NOT NULL, user_id INTEGER NOT NULL, note TEXT NOT NULL,
- admin_id INTEGER, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+ chat_id INTEGER NOT NULL,
+ user_id INTEGER NOT NULL,
+ note TEXT NOT NULL,
+ admin_id INTEGER,
+ created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 CREATE TABLE IF NOT EXISTS reports (
- id INTEGER PRIMARY KEY AUTOINCREMENT, chat_id INTEGER NOT NULL, reporter_id INTEGER NOT NULL,
- message TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'open',
+ id INTEGER PRIMARY KEY AUTOINCREMENT,
+ chat_id INTEGER NOT NULL,
+ reporter_id INTEGER NOT NULL,
+ message TEXT NOT NULL,
+ status TEXT NOT NULL DEFAULT 'open',
  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 CREATE TABLE IF NOT EXISTS admin_logs (
- id INTEGER PRIMARY KEY AUTOINCREMENT, chat_id INTEGER NOT NULL, admin_id INTEGER NOT NULL,
- action TEXT NOT NULL, target_id INTEGER, details TEXT NOT NULL DEFAULT '',
+ id INTEGER PRIMARY KEY AUTOINCREMENT,
+ chat_id INTEGER NOT NULL,
+ admin_id INTEGER NOT NULL,
+ action TEXT NOT NULL,
+ target_id INTEGER,
+ details TEXT NOT NULL DEFAULT '',
  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 CREATE TABLE IF NOT EXISTS scheduled_posts (
- id INTEGER PRIMARY KEY AUTOINCREMENT, chat_id INTEGER NOT NULL, text TEXT NOT NULL,
- send_at TEXT NOT NULL, sent INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+ id INTEGER PRIMARY KEY AUTOINCREMENT,
+ chat_id INTEGER NOT NULL,
+ text TEXT NOT NULL,
+ send_at TEXT NOT NULL,
+ sent INTEGER NOT NULL DEFAULT 0,
+ created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
-CREATE TABLE IF NOT EXISTS word_filters (\n chat_id INTEGER NOT NULL, word TEXT NOT NULL, PRIMARY KEY(chat_id,word)\n);\nCREATE TABLE IF NOT EXISTS message_fingerprints (\n chat_id INTEGER NOT NULL, user_id INTEGER NOT NULL, fingerprint TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY(chat_id,user_id,fingerprint)\n);\nCREATE TABLE IF NOT EXISTS member_activity (
- chat_id INTEGER NOT NULL, user_id INTEGER NOT NULL, messages INTEGER NOT NULL DEFAULT 0,
- last_seen TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY(chat_id,user_id)
+CREATE TABLE IF NOT EXISTS forward_rules (
+ source_chat_id INTEGER NOT NULL,
+ destination_chat_id INTEGER NOT NULL,
+ enabled INTEGER NOT NULL DEFAULT 1,
+ PRIMARY KEY(source_chat_id,destination_chat_id)
+);
+CREATE TABLE IF NOT EXISTS word_filters (
+ chat_id INTEGER NOT NULL,
+ word TEXT NOT NULL,
+ PRIMARY KEY(chat_id,word)
+);
+CREATE TABLE IF NOT EXISTS message_fingerprints (
+ chat_id INTEGER NOT NULL,
+ user_id INTEGER NOT NULL,
+ fingerprint TEXT NOT NULL,
+ created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+ PRIMARY KEY(chat_id,user_id,fingerprint)
+);
+CREATE TABLE IF NOT EXISTS member_activity (
+ chat_id INTEGER NOT NULL,
+ user_id INTEGER NOT NULL,
+ messages INTEGER NOT NULL DEFAULT 0,
+ last_seen TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+ PRIMARY KEY(chat_id,user_id)
 );
 """
 
@@ -60,6 +117,20 @@ class Database:
         self.conn = await aiosqlite.connect(self.path)
         self.conn.row_factory = aiosqlite.Row
         await self.conn.executescript(SCHEMA)
+        columns = await self.conn.execute("PRAGMA table_info(chat_settings)")
+        existing = {row["name"] for row in await columns.fetchall()}
+        migrations = {
+            "join_auto_approve": "INTEGER NOT NULL DEFAULT 0",
+            "antiraid_enabled": "INTEGER NOT NULL DEFAULT 0",
+            "duplicate_enabled": "INTEGER NOT NULL DEFAULT 1",
+            "media_enabled": "INTEGER NOT NULL DEFAULT 0",
+            "stickers_enabled": "INTEGER NOT NULL DEFAULT 0",
+            "forwards_enabled": "INTEGER NOT NULL DEFAULT 0",
+            "antiscam_enabled": "INTEGER NOT NULL DEFAULT 1",
+        }
+        for name, definition in migrations.items():
+            if name not in existing:
+                await self.conn.execute(f"ALTER TABLE chat_settings ADD COLUMN {name} {definition}")
         await self.conn.commit()
 
     async def close(self) -> None:
@@ -75,7 +146,7 @@ class Database:
     async def execute(self, sql: str, params: tuple = ()) -> int:
         cur = await self._db().execute(sql, params)
         await self._db().commit()
-        return cur.lastrowid or cur.rowcount
+        return int(cur.lastrowid if cur.lastrowid is not None else cur.rowcount)
 
     async def fetchone(self, sql: str, params: tuple = ()):
         cur = await self._db().execute(sql, params)
@@ -90,5 +161,7 @@ class Database:
         return await self.fetchone("SELECT * FROM chat_settings WHERE chat_id=?", (chat_id,))
 
     async def log(self, chat_id: int, admin_id: int, action: str, target_id: int | None = None, details: str = ""):
-        await self.execute("INSERT INTO admin_logs(chat_id,admin_id,action,target_id,details) VALUES(?,?,?,?,?)",
-                           (chat_id, admin_id, action, target_id, details))
+        await self.execute(
+            "INSERT INTO admin_logs(chat_id,admin_id,action,target_id,details) VALUES(?,?,?,?,?)",
+            (chat_id, admin_id, action, target_id, details),
+        )
