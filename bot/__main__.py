@@ -35,7 +35,7 @@ async def main():
         BotCommand(command="report",description="Report an issue"),
     ])
     import uvicorn
-    app=create_dashboard(settings,db)
+    app=create_dashboard(settings,db,backup)
     server=uvicorn.Server(uvicorn.Config(app,host=settings.dashboard_host,port=settings.dashboard_port,log_level="info"))
     dashboard_task=asyncio.create_task(server.serve())
     scheduler_task=asyncio.create_task(scheduler.run(bot))
