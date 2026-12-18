@@ -7,6 +7,14 @@ CREATE TABLE IF NOT EXISTS bot_settings (
  key TEXT PRIMARY KEY,
  value TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS button_queue (
+ id INTEGER PRIMARY KEY AUTOINCREMENT,
+ source_chat_id INTEGER NOT NULL,
+ source_message_id INTEGER NOT NULL,
+ url TEXT NOT NULL,
+ created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+ UNIQUE(source_chat_id, source_message_id)
+);
 CREATE TABLE IF NOT EXISTS chat_settings (
  chat_id INTEGER PRIMARY KEY,
  language TEXT NOT NULL DEFAULT 'en',
