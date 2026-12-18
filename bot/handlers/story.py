@@ -272,11 +272,36 @@ def build_story_router(db: Database, settings: Settings) -> Router:
         play_url = next((u for u in urls if urlparse(u).hostname in ("t.me", "www.t.me", "telegram.me", "www.telegram.me")), "")
         if not play_url:
             play_url = next((u for u in urls if urlparse(u).hostname not in ("pocketfm.com", "www.pocketfm.com")), "")
-        title_text = source_caption
+        # Remove visible labels belonging to Telegram hidden text links.
+        # Their target URLs are retained separately for the Play Story button.
+        caption_bytes = source_caption.encode("utf-16-le")
+        spans = []
+        for entity in (source.caption_entities or []):
+            if getattr(entity, "url", None):
+                spans.append((entity.offset * 2, (entity.offset + entity.length) * 2))
+        for span_start, span_end in sorted(spans, reverse=True):
+            caption_bytes = caption_bytes[:span_start] + (" " * ((span_end - span_start) // 2)).encode("utf-16-le") + caption_bytes[span_end:]
+        title_text = caption_bytes.decode("utf-16-le", errors="ignore")
         for u in urls:
             title_text = title_text.replace(u, " ")
-        title_text = re.sub(r"https?://\S+", " ", title_text)
-        title = re.sub(r"\s+", " ", title_text).strip(" |—-:\n\t")
+        title_text = re.sub(r"https?://\\S+", " ", title_text)
+
+        # Ignore decorative labels such as "Complete Story Click Here",
+        # including stylized Unicode lettering and emoji around the phrase.
+        def normalized_label(value: str) -> str:
+            value = value.casefold().translate(str.maketrans({
+                "ƈ": "c", "ơ": "o", "ɱ": "m", "℘": "p", "Ɩ": "l",
+                "ɛ": "e", "ɬ": "t", "ₛ": "s", "ₜ": "t",
+            }))
+            return re.sub(r"[^a-z]+", "", value)
+
+        kept_lines = []
+        for line in title_text.splitlines():
+            if "completestoryclickhere" in normalized_label(line):
+                continue
+            kept_lines.append(line)
+        title_text = " ".join(kept_lines)
+        title = re.sub(r"\\s+", " ", title_text).strip(" |—-:\\n\\t")
         if not title:
             return await message.answer("फोटो के caption में स्टोरी का नाम नहीं मिला। नाम और चैनल लिंक दोनों caption में होने चाहिए।")
         if not play_url:
