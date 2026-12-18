@@ -121,20 +121,20 @@ def build_story_router(db: Database, settings: Settings) -> Router:
             parser = PocketFMMetadata()
             parser.feed(response.text[:2000000])
             page_title = parser.meta.get("og:title") or parser.meta.get("twitter:title") or " ".join(parser.title_text).strip()
-            page_title = re.sub(r"\\s*[|—-]\\s*(Audio Series|Pocket FM).*$", "", page_title, flags=re.I).strip()
+            page_title = re.sub(r"\s*[|—-]\s*(Audio Series|Pocket FM).*$", "", page_title, flags=re.I).strip()
             title = (supplied_title or page_title).strip()[:180]
             description = (parser.meta.get("og:description") or parser.meta.get("twitter:description") or "")[:3000]
             visible = " ".join(parser.visible_text)
             if not description:
-                match = re.search(r"Genre\\s+.*?Episodes\\s+.*?Age Rating\\s+(.+?)(?:Show Team|Original Author)", visible, flags=re.I)
+                match = re.search(r"Genre\s+.*?Episodes\s+.*?Age Rating\s+(.+?)(?:Show Team|Original Author)", visible, flags=re.I)
                 if match:
-                    description = match.group(1).strip()[:3000]
+                    description = re.sub(r"^Loading\s*", "", match.group(1).strip(), flags=re.I)[:3000]
             cover = parser.meta.get("og:image") or parser.meta.get("twitter:image") or ""
-            genre_match = re.search(r"Genre\\s+([A-Za-z][A-Za-z /-]{1,40})", visible, flags=re.I)
-            episodes_match = re.search(r"([\\d,]+)\\s+episodes", visible, flags=re.I)
+            genre_match = re.search(r"Genre\s+([A-Za-z]+)", visible, flags=re.I)
+            episodes_match = re.search(r"([\d,]+)\s+episodes", visible, flags=re.I)
             genre = genre_match.group(1).strip() if genre_match else ""
             total_episodes = int(episodes_match.group(1).replace(",", "")) if episodes_match else None
-            status = "Completed" if re.search(r"\\bCompleted\\b", visible, flags=re.I) else ""
+            status = "Completed" if re.search(r"\bCompleted\b", visible, flags=re.I) else ""
             language = ""
             if not title:
                 return await message.answer("इस लिंक से स्टोरी का नाम नहीं मिला। नाम लिखकर फिर कोशिश करो।")
