@@ -5,8 +5,9 @@ from fastapi.responses import HTMLResponse, RedirectResponse, JSONResponse
 from itsdangerous import URLSafeTimedSerializer, BadSignature, SignatureExpired
 from bot.config import Settings
 from bot.db import Database
+from bot.services.backup import BackupService
 
-def create_dashboard(settings: Settings, db: Database) -> FastAPI:
+def create_dashboard(settings: Settings, db: Database, backup: BackupService | None = None) -> FastAPI:
     app=FastAPI(title="Ultimate Telegram Bot Dashboard", docs_url=None, redoc_url=None)
     serializer=URLSafeTimedSerializer(settings.dashboard_secret,salt="telegram-dashboard")
     def authenticated(request: Request) -> bool:
@@ -37,7 +38,7 @@ def create_dashboard(settings: Settings, db: Database) -> FastAPI:
     @app.get("/")
     async def home(request: Request):
         if not authenticated(request): return RedirectResponse("/login")
-        return HTMLResponse("<h1>Ultimate Telegram Bot</h1><p><a href='/api/overview'>Overview API</a></p><form method='post' action='/logout'><button>Logout</button></form>")
+        return HTMLResponse("""<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><title>Ultimate Telegram Bot</title><style>body{font:16px system-ui;background:#101827;color:#eef2ff;margin:0;padding:24px}main{max-width:900px;margin:auto}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:14px}.card{background:#1d2a3d;padding:18px;border-radius:14px}.muted{color:#a9b8cc}button{padding:10px 14px;border:0;border-radius:8px;cursor:pointer}pre{white-space:pre-wrap}</style></head><body><main><h1>Ultimate Telegram Bot</h1><p class="muted">Management dashboard · AI disabled</p><div class="grid"><section class="card"><div class="muted">Groups</div><h2 id="groups">—</h2></section><section class="card"><div class="muted">Warnings</div><h2 id="warnings">—</h2></section><section class="card"><div class="muted">Open reports</div><h2 id="reports">—</h2></section></div><h2>Connected groups</h2><section class="card"><pre id="group-list">Loading…</pre></section><p><button onclick="fetch('/api/backups/create',{method:'POST'}).then(r=>r.json()).then(x=>alert(JSON.stringify(x)))">Create database backup</button> <button onclick="location.href='/api/backups'">View backups</button></p><form method="post" action="/logout"><button>Log out</button></form></main><script>Promise.all([fetch('/api/overview'),fetch('/api/groups')]).then(async ([a,b])=>{let x=await a.json(),y=await b.json();document.getElementById('groups').textContent=x.groups;document.getElementById('warnings').textContent=x.warnings;document.getElementById('reports').textContent=x.open_reports;document.getElementById('group-list').textContent=JSON.stringify(y.groups,null,2)}).catch(e=>document.getElementById('group-list').textContent=String(e));</script></body></html>""")
     @app.get("/api/overview")
     async def overview(request: Request):
         if not authenticated(request): return JSONResponse({"error":"unauthorized"},status_code=401)
@@ -58,5 +59,12 @@ def create_dashboard(settings: Settings, db: Database) -> FastAPI:
     @app.get("/api/backups")
     async def backups(request: Request):
         if not authenticated(request): return JSONResponse({"error":"unauthorized"},status_code=401)
-        return {"message":"Use the CLI backup command in the deployment host; backup files are never exposed as public URLs."}
+        items=await backup.list_backups() if backup else []
+        return {"backups":items}
+    @app.post("/api/backups/create")
+    async def create_backup(request: Request):
+        if not authenticated(request): return JSONResponse({"error":"unauthorized"},status_code=401)
+        if not backup: return JSONResponse({"error":"backup service unavailable"},status_code=503)
+        path=await backup.create()
+        return {"created":path.name}
     return app
