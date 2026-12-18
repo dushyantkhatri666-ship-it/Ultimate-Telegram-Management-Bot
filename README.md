@@ -3,13 +3,15 @@
 A modular, AI-free Telegram group and channel management bot built with Python, aiogram 3, FastAPI and SQLite.
 
 ## Current implementation
-- Group moderation: anti-flood, links, word filters, warnings, mute/ban, blacklist and basic CAPTCHA challenge.
+- Group moderation: anti-flood, link blocking, suspicious-link heuristics, word filters, duplicate-message detection, media/sticker/forward filters, warnings, temporary/permanent mute/ban, blacklist and basic CAPTCHA challenge.
+- Anti-raid join-burst detection, join-request auto-approval, group welcome/goodbye, emergency lockdown, pin/unpin and purge commands.
+- Custom filters, auto-replies, group-to-group/channel forwarding rules, scheduled group posts, user notes, reports/appeals, admin logs and CSV activity export.
 - Welcome/goodbye, custom filters, auto-replies and admin commands.
 - Persistent group settings, moderation logs, reports, user notes and scheduled posts.
-- FastAPI dashboard with signed-cookie login, health and overview endpoints.
+- FastAPI dashboard with signed-cookie login, health, group overview, admin logs and authenticated database backup endpoints.
 - English/Hindi message catalog, Docker support and tests.
 
-Some Telegram capabilities require the bot to be an administrator with the relevant permissions. Telegram Bot API restrictions apply (for example, bots cannot message users who have never started them). RSS/YouTube integrations, advanced media controls, full channel publishing UI and PostgreSQL are documented extension points, not claimed as completed features in this first commit.
+Some planned Ultimate features are not implemented yet: PostgreSQL backend, RSS/YouTube feeds, a complete channel publishing/management UI, full dashboard-based settings editing, backup restore workflow, multi-group broadcast, birthday automation, member inactivity reports and full appeal review UI. Anti-scam detection currently uses URL heuristics and a small known-shortener list; it is not a threat-intelligence service. CAPTCHA answers are held in memory, so pending verification challenges are lost on bot restart. These limitations are stated explicitly rather than represented as finished features.
 
 ## Setup
 1. Create a bot with @BotFather and copy its token.
