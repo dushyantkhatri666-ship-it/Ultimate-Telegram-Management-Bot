@@ -44,6 +44,28 @@ def build_button_router(db: Database, settings: Settings) -> Router:
     async def set_setting(key: str, value: str) -> None:
         await db.execute("INSERT OR REPLACE INTO bot_settings(key,value) VALUES(?,?)", (key, value))
 
+    def remove_visible_url(content: str | None, entities, url: str):
+        """Remove only the visible URL and preserve the remaining text/entities."""
+        if not content:
+            return content, entities
+        match = next((
+            item for item in URL_RE.finditer(content)
+            if item.group(0).rstrip(").,!?") == url
+        ), None)
+        if match is None:
+            return content, entities
+        start, end = match.span()
+        cleaned = (content[:start] + content[end:]).strip()
+        adjusted = []
+        for entity in entities or []:
+            e_start = entity.offset
+            e_end = entity.offset + entity.length
+            if e_start < end and e_end > start:
+                continue
+            shift = end - start if e_start >= end else 0
+            adjusted.append(entity.model_copy(update={"offset": max(0, e_start - shift)}))
+        return cleaned, adjusted
+
     async def apply_button(
         bot: Bot, chat_id: int, message_id: int, url: str, label: str,
         content: str | None, entities, is_caption: bool,
@@ -182,7 +204,12 @@ def build_button_router(db: Database, settings: Settings) -> Router:
             return await message.answer("इस पोस्ट में कोई http/https लिंक नहीं मिला।")
         label = await get_setting("button_label", DEFAULT_BUTTON_LABEL)
         try:
-            await apply_button(bot, origin.chat.id, origin.message_id, url, label)
+            await apply_button(
+                bot, origin.chat.id, origin.message_id, url, label,
+                forwarded.text or forwarded.caption or "",
+                forwarded.entities or forwarded.caption_entities or [],
+                forwarded.caption is not None,
+            )
         except Exception as exc:
             return await message.answer(
                 "❌ मूल चैनल पोस्ट पर बटन नहीं लग पाया। Bot को उस चैनल में admin बनाकर "
@@ -200,7 +227,12 @@ def build_button_router(db: Database, settings: Settings) -> Router:
             return
         label = await get_setting("button_label", DEFAULT_BUTTON_LABEL)
         try:
-            await apply_button(bot, message.chat.id, message.message_id, url, label)
+            await apply_button(
+                bot, message.chat.id, message.message_id, url, label,
+                message.text or message.caption or "",
+                message.entities or message.caption_entities or [],
+                message.caption is not None,
+            )
         except Exception:
             # Do not interrupt channel publishing if Telegram permissions are missing.
             return
