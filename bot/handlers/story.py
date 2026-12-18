@@ -107,18 +107,19 @@ def build_story_router(db: Database, settings: Settings) -> Router:
             if self.page_title and clean:
                 self.title_text.append(clean)
 
-    async def translate_description_to_hindi(client: httpx.AsyncClient, description: str) -> str:
+    async def translate_description_to_hindi(description: str) -> str:
         if not description:
             return ""
         if re.search(r"[\u0900-\u097F]", description):
             return description
         try:
-            response = await client.get(
-                "https://api.mymemory.translated.net/get",
-                params={"q": description[:4500], "langpair": "en|hi"},
-            )
-            response.raise_for_status()
-            payload = response.json()
+            async with httpx.AsyncClient(timeout=12.0) as translate_client:
+                response = await translate_client.get(
+                    "https://api.mymemory.translated.net/get",
+                    params={"q": description[:4500], "langpair": "en|hi"},
+                )
+                response.raise_for_status()
+                payload = response.json()
             translated = payload.get("responseData", {}).get("translatedText", "")
             if str(payload.get("responseStatus")) == "200" and translated:
                 from html import unescape
@@ -177,7 +178,7 @@ def build_story_router(db: Database, settings: Settings) -> Router:
                     remaining = visible[age_index.end():]
                     description = re.split(r"Show Team|Original Author", remaining, maxsplit=1, flags=re.I)[0].strip()
             original_description = description
-            description = await translate_description_to_hindi(client, description[:4500])
+            description = await translate_description_to_hindi(description[:4500])
             if not description and original_description:
                 description = "हिंदी अनुवाद अभी उपलब्ध नहीं है। मूल विवरण Pocket FM लिंक पर देखें।"
             cover = parser.meta.get("og:image") or parser.meta.get("twitter:image") or ""
