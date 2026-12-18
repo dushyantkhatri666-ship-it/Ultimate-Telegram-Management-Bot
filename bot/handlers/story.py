@@ -77,7 +77,7 @@ def build_story_router(db: Database, settings: Settings) -> Router:
                 self.title_text.append(data.strip())
 
     @router.message(Command("story"))
-    async def importstory(message: Message):
+    async def story_command(message: Message):
         if not await owner_msg(message): return
         raw = (message.text or "").partition(" ")[2].strip()
         if not raw:
