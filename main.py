@@ -2,6 +2,8 @@ import io
 import json
 import logging
 import os
+import shutil
+import subprocess
 import tempfile
 import threading
 import time
@@ -92,80 +94,37 @@ def get_media_filename(media):
 
 def embed_tags(audio_bytes, filename, cover_bytes):
     ext = Path(filename).suffix.lower()
-    if ext not in {".mp3", ".m4a", ".mp4", ".m4b", ".flac", ".ogg", ".opus"}:
-        raise ValueError("Unsupported format. MP3, M4A, FLAC, OGG या OPUS भेजें।")
+    if ext not in {".mp3", ".m4a", ".mp4", ".m4b", ".flac", ".ogg", ".opus", ".aac", ".wav", ".wma"}:
+        raise ValueError("Unsupported audio format. MP3, M4A, FLAC, OGG, OPUS, AAC या WAV भेजें।")
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg:
+        raise RuntimeError("FFmpeg install नहीं है। Termux में: pkg install ffmpeg")
 
-    with tempfile.NamedTemporaryFile(suffix=ext, delete=False) as tmp:
-        temp_path = Path(tmp.name)
-        tmp.write(audio_bytes)
-    try:
-        audio = MutagenFile(str(temp_path))
-        if audio is None:
-            raise ValueError("Audio file पढ़ी नहीं जा सकी।")
-        # Detect the real audio container from its bytes; Telegram's filename/MIME can be misleading.
-        if isinstance(audio, MP3):
-            actual_ext = ".mp3"
-        elif isinstance(audio, MP4):
-            actual_ext = ext if ext in {".m4a", ".mp4", ".m4b"} else ".m4a"
-        elif isinstance(audio, FLAC):
-            actual_ext = ".flac"
-        elif isinstance(audio, OggOpus):
-            actual_ext = ".opus"
-        elif isinstance(audio, OggVorbis):
-            actual_ext = ".ogg"
-        else:
-            raise ValueError("Audio के असली bytes से supported format पहचान नहीं पाया।")
+    with tempfile.TemporaryDirectory(prefix="audio_mp3_") as workdir:
+        input_path = Path(workdir) / f"input{ext}"
+        output_path = Path(workdir) / "converted.mp3"
+        input_path.write_bytes(audio_bytes)
+        command = [
+            ffmpeg, "-hide_banner", "-loglevel", "error", "-y",
+            "-i", str(input_path), "-map", "0:a:0", "-vn",
+            "-map_metadata", "-1", "-codec:a", "libmp3lame",
+            "-q:a", "2", str(output_path),
+        ]
+        converted = subprocess.run(command, capture_output=True, text=True, timeout=600)
+        if converted.returncode != 0 or not output_path.exists() or output_path.stat().st_size == 0:
+            detail = (converted.stderr or "FFmpeg conversion failed").strip()[-300:]
+            raise RuntimeError(f"MP3 conversion failed: {detail}")
 
-        if isinstance(audio, MP3):
-            try:
-                tags = ID3(str(temp_path))
-            except ID3NoHeaderError:
-                tags = ID3()
-            for frame in ("TIT2", "TPE1", "TALB", "TCON", "TCOM", "APIC", "COMM"):
-                tags.delall(frame)
-            tags.add(TIT2(encoding=3, text=FIXED_TAG))
-            tags.add(TPE1(encoding=3, text=FIXED_TAG))
-            tags.add(TALB(encoding=3, text=FIXED_TAG))
-            tags.add(TCON(encoding=3, text=FIXED_TAG))
-            tags.add(TCOM(encoding=3, text=FIXED_TAG))
-            tags.add(COMM(encoding=3, lang="eng", desc="", text=FIXED_TAG))
-            tags.add(APIC(encoding=3, mime="image/jpeg", type=3, desc="Cover", data=cover_bytes))
-            tags.save(str(temp_path), v2_version=3)
-        elif isinstance(audio, MP4):
-            audio["\xa9nam"] = [FIXED_TAG]
-            audio["\xa9ART"] = [FIXED_TAG]
-            audio["\xa9alb"] = [FIXED_TAG]
-            audio["\xa9gen"] = [FIXED_TAG]
-            audio["\xa9wrt"] = [FIXED_TAG]
-            audio["\xa9cmt"] = [FIXED_TAG]
-            audio["covr"] = [MP4Cover(cover_bytes, imageformat=MP4Cover.FORMAT_JPEG)]
-            audio.save()
-        elif isinstance(audio, FLAC):
-            for key in ("title", "artist", "album", "genre", "comment", "composer"):
-                audio[key] = [FIXED_TAG]
-            pic = Picture()
-            pic.data, pic.type, pic.mime, pic.desc = cover_bytes, 3, "image/jpeg", "Cover"
-            pic.width, pic.height, pic.depth = 0, 0, 0
-            audio.clear_pictures()
-            audio.add_picture(pic)
-            audio.save()
-        elif isinstance(audio, (OggVorbis, OggOpus)):
-            import base64
-            for key in ("title", "artist", "album", "genre", "comment"):
-                audio[key] = [FIXED_TAG]
-            pic = Picture()
-            pic.data, pic.type, pic.mime, pic.desc = cover_bytes, 3, "image/jpeg", "Cover"
-            pic.width, pic.height, pic.depth = 0, 0, 0
-            audio["metadata_block_picture"] = [base64.b64encode(pic.write()).decode("ascii")]
-            audio.save()
-        else:
-            raise ValueError("यह audio format supported नहीं है।")
-        return temp_path.read_bytes(), actual_ext
-    finally:
-        try:
-            temp_path.unlink(missing_ok=True)
-        except OSError:
-            pass
+        tags = ID3()
+        tags.add(TIT2(encoding=3, text=FIXED_TAG))
+        tags.add(TPE1(encoding=3, text=FIXED_TAG))
+        tags.add(TALB(encoding=3, text=FIXED_TAG))
+        tags.add(TCON(encoding=3, text=FIXED_TAG))
+        tags.add(TCOM(encoding=3, text=FIXED_TAG))
+        tags.add(COMM(encoding=3, lang="eng", desc="", text=FIXED_TAG))
+        tags.add(APIC(encoding=3, mime="image/jpeg", type=3, desc="Cover", data=cover_bytes))
+        tags.save(str(output_path), v2_version=3)
+        return output_path.read_bytes(), ".mp3"
 
 
 
@@ -241,7 +200,7 @@ def start(message):
     if COVER_FILE.exists() and load_settings().get("owner_id"):
         bot.reply_to(
             message,
-            "🎵 Audio Tag & Cover Bot तैयार है!\nAudio फ़ाइल भेजें; वही original format रखा जाएगा।\nCover बदलने के लिए /setcover भेजें।",
+            "🎵 Audio Tag & Cover Bot तैयार है!\nकोई भी supported audio भेजें; output हमेशा MP3 मिलेगा।\nCover बदलने के लिए /setcover भेजें।",
             reply_markup=remove_keyboard,
         )
     else:
