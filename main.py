@@ -170,10 +170,23 @@ def process_batch(chat_id, messages):
             if not result:
                 raise RuntimeError("Tagged audio खाली बनी है।")
             out_name = f"{Path(filename).stem}_tagged{actual_ext}"
-            output_file = io.BytesIO(result)
-            output_file.name = out_name
-            output_file.seek(0)
-            bot.send_document(chat_id, output_file, caption=f"✅ {out_name}\nTags: {FIXED_TAG}")
+            # Send from a real temporary file handle; this avoids empty-stream
+            # issues with some pyTelegramBotAPI/BytesIO combinations on Android.
+            with tempfile.NamedTemporaryFile(suffix=".mp3", delete=False) as send_tmp:
+                send_path = Path(send_tmp.name)
+                send_tmp.write(result)
+                send_tmp.flush()
+            try:
+                if send_path.stat().st_size <= 0:
+                    raise RuntimeError("MP3 output file is empty before Telegram upload.")
+                with send_path.open("rb") as output_file:
+                    bot.send_document(
+                        chat_id,
+                        (out_name, output_file, "audio/mpeg"),
+                        caption=f"✅ {out_name}\nTags: {FIXED_TAG}",
+                    )
+            finally:
+                send_path.unlink(missing_ok=True)
             done += 1
         except Exception as exc:
             logging.exception("Failed processing %s", filename)
