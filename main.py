@@ -186,10 +186,19 @@ def process_batch(chat_id, messages):
                         time.sleep(3 * (attempt + 1))
             if audio_bytes is None:
                 raise last_error or RuntimeError("Audio download failed")
+            if not audio_bytes:
+                raise RuntimeError("Telegram से डाउनलोड हुई audio खाली है। दोबारा भेजें।")
             mp3_bytes = convert_to_mp3(audio_bytes, filename)
+            if not mp3_bytes:
+                raise RuntimeError("MP3 conversion ने खाली फाइल बनाई।")
             result = embed_tags(mp3_bytes, f"{Path(filename).stem}.mp3", cover)
+            if not result:
+                raise RuntimeError("Tagged MP3 खाली बनी है।")
             out_name = f"{Path(filename).stem}_tagged.mp3"
-            bot.send_document(chat_id, (out_name, io.BytesIO(result)), caption=f"✅ {out_name}\nTags: {FIXED_TAG}")
+            output_file = io.BytesIO(result)
+            output_file.name = out_name
+            output_file.seek(0)
+            bot.send_document(chat_id, output_file, caption=f"✅ {out_name}\nTags: {FIXED_TAG}")
             done += 1
         except Exception as exc:
             logging.exception("Failed processing %s", filename)
