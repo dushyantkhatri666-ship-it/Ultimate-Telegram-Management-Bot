@@ -13,7 +13,7 @@ from aiogram.fsm.storage.memory import MemoryStorage
 from aiogram.types import Message, BufferedInputFile
 from dotenv import load_dotenv
 from mutagen import File as MutagenFile
-from mutagen.id3 import ID3, TIT2, TPE1, TALB, TCON, APIC, COMM
+from mutagen.id3 import ID3, ID3NoHeaderError, TIT2, TPE1, TALB, TCON, APIC, COMM
 from mutagen.mp4 import MP4, MP4Cover
 from mutagen.flac import FLAC, Picture
 from mutagen.oggvorbis import OggVorbis
@@ -27,7 +27,7 @@ DATA_DIR = Path(os.getenv("DATA_DIR", "/app/data"))
 SETTINGS_FILE = DATA_DIR / "settings.json"
 COVER_FILE = DATA_DIR / "cover.jpg"
 FIXED_TAG = "@Boss_king12"
-BATCH_DELAY = 1.8
+BATCH_DELAY = 2.5
 MAX_BATCH = 30
 
 
@@ -67,7 +67,10 @@ def embed_tags(audio_bytes, filename, cover_bytes):
             raise ValueError("Audio file पढ़ी नहीं जा सकी।")
 
         if ext == ".mp3":
-            tags = ID3(str(temp_path))
+            try:
+                tags = ID3(str(temp_path))
+            except ID3NoHeaderError:
+                tags = ID3()
             for frame in ("TIT2", "TPE1", "TALB", "TCON", "APIC", "COMM"):
                 tags.delall(frame)
             tags.add(TIT2(encoding=3, text=FIXED_TAG))
