@@ -4,9 +4,11 @@ import logging
 import os
 import tempfile
 import threading
+import time
 from pathlib import Path
 
 import telebot
+from telebot import apihelper
 from dotenv import load_dotenv
 from mutagen import File as MutagenFile
 from mutagen.id3 import ID3, ID3NoHeaderError, TIT2, TPE1, TALB, TCON, APIC, COMM
@@ -28,6 +30,11 @@ MAX_BATCH = 30
 
 if not TOKEN:
     raise RuntimeError("BOT_TOKEN environment variable सेट करें।")
+
+apihelper.CONNECT_TIMEOUT = 60
+apihelper.READ_TIMEOUT = 180
+apihelper.RETRY_ON_ERROR = True
+apihelper.RETRY_TIMEOUT = 3
 
 bot = telebot.TeleBot(TOKEN)
 lock = threading.Lock()
@@ -133,7 +140,19 @@ def process_batch(chat_id, messages):
             continue
         try:
             remote = bot.get_file(media.file_id)
-            audio_bytes = bot.download_file(remote.file_path)
+            audio_bytes = None
+            last_error = None
+            for attempt in range(3):
+                try:
+                    audio_bytes = bot.download_file(remote.file_path)
+                    break
+                except Exception as download_error:
+                    last_error = download_error
+                    logging.warning("Download attempt %s/3 failed for %s: %s", attempt + 1, filename, download_error)
+                    if attempt < 2:
+                        time.sleep(3 * (attempt + 1))
+            if audio_bytes is None:
+                raise last_error or RuntimeError("Audio download failed")
             result = embed_tags(audio_bytes, filename, cover)
             out_name = f"{Path(filename).stem}_tagged{Path(filename).suffix}"
             bot.send_document(chat_id, (out_name, io.BytesIO(result)), caption=f"✅ {out_name}\nTags: {FIXED_TAG}")
@@ -226,5 +245,5 @@ def receive_audio(message):
 
 if __name__ == "__main__":
     DATA_DIR.mkdir(parents=True, exist_ok=True)
-    logging.info("Audio Tag & Cover Bot is starting")
+    logging.info("Audio Tag & Cover Bot is starting (network timeouts: connect=60s, read=180s, retries enabled)")
     bot.infinity_polling(skip_pending=True, timeout=30, long_polling_timeout=30)
