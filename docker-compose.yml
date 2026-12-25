@@ -2,12 +2,4 @@ services:
   bot:
     build: .
     env_file: .env
-    environment:
-      DASHBOARD_HOST: 0.0.0.0
-    ports:
-      - "8080:8080"
-    volumes:
-      - bot_data:/app/data
     restart: unless-stopped
-volumes:
-  bot_data:
