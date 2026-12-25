@@ -56,8 +56,37 @@ def save_settings(settings):
 
 
 def safe_filename(name):
-    name = Path(name or "audio.mp3").name
-    return name[:120] if name else "audio.mp3"
+    name = Path(name or "").name
+    return name[:120] if name else ""
+
+
+def get_media_filename(media):
+    # Telegram audio messages may omit file_name; infer from MIME type.
+    name = safe_filename(getattr(media, "file_name", None))
+    if name and Path(name).suffix:
+        return name
+    mime = (getattr(media, "mime_type", None) or "").lower().split(";")[0].strip()
+    mime_extensions = {
+        "audio/mpeg": ".mp3",
+        "audio/mp3": ".mp3",
+        "audio/mp4": ".m4a",
+        "audio/x-m4a": ".m4a",
+        "audio/flac": ".flac",
+        "audio/x-flac": ".flac",
+        "audio/ogg": ".ogg",
+        "application/ogg": ".ogg",
+        "audio/opus": ".opus",
+        "audio/aac": ".aac",
+        "audio/wav": ".wav",
+        "audio/x-wav": ".wav",
+    }
+    ext = mime_extensions.get(mime)
+    if ext:
+        return f"audio{ext}"
+    raise ValueError(
+        f"Telegram ने original filename/format नहीं दिया (MIME: {mime or 'unknown'}). "
+        "इसे Telegram में Document/File के रूप में भेजें।"
+    )
 
 
 def embed_tags(audio_bytes, filename, cover_bytes):
@@ -138,7 +167,7 @@ def process_batch(chat_id, messages):
         media = message.audio or message.document
         if not media:
             continue
-        filename = safe_filename(getattr(media, "file_name", None) or "audio.mp3")
+        filename = get_media_filename(media)
         if media.file_size and media.file_size > MAX_BYTES:
             bot.send_message(chat_id, f"❌ {filename}: 20 MB से बड़ी है, छोड़ दी।")
             continue
@@ -235,7 +264,7 @@ def receive_photo(message):
 @bot.message_handler(content_types=["audio", "document"])
 def receive_audio(message):
     media = message.audio or message.document
-    filename = getattr(media, "file_name", None) or "audio.mp3"
+    filename = get_media_filename(media)
     if not Path(filename).suffix:
         bot.reply_to(message, "Audio को original file के रूप में भेजें ताकि उसका extension मिले।")
         return
