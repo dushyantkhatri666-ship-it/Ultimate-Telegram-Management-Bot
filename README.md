@@ -1,24 +1,30 @@
 # Audio Tag & Cover Bot
 
-A focused Telegram bot that embeds metadata and a cover image **inside** an audio file.
+A focused Telegram bot that embeds fixed metadata and a cover image **inside** audio files.
 
 ## Features
-- Upload an audio file, then a cover photo.
-- Enter `Title | Artist | Album | Genre`.
-- Returns a new file with tags and cover artwork embedded.
-- Supports MP3, M4A, FLAC, OGG Vorbis and OGG Opus.
+- Configure one cover image with `/setcover`; it is stored for future uploads.
+- Send several audio files together; the bot collects a short burst and processes the files one by one.
+- Every audio receives `@Boss_king12` in Title, Artist, Album, Genre and Comment.
+- Supports MP3, M4A/MP4, FLAC, OGG Vorbis and OGG Opus.
+- Returns tagged audio as documents so Telegram does not re-encode them.
 - No AI/API key required.
 
 ## Setup
 1. Create a Telegram bot with BotFather and copy its token.
 2. Set `BOT_TOKEN` in Railway Variables (or in a local `.env` file).
 3. Deploy this repository using the included Dockerfile.
+4. For Railway, attach a persistent Volume mounted at `/app/data`. Without a persistent volume, the saved cover may be lost after a redeploy/restart.
+5. In Telegram, send `/setcover` and upload your cover photo once.
 
 ## Use
-Send `/start`, upload audio, upload the cover photo, then send:
-`Title | Artist | Album | Genre`
-
-Use `/cancel` to stop.
+- Send `/start` for instructions.
+- Send multiple MP3/M4A/FLAC/OGG/OPUS files in one go. The bot waits briefly for the group, then processes them one by one.
+- Use `/setcover` to replace the saved cover. The first person to configure the cover becomes the owner; only that Telegram account can change it.
+- Use `/cancel` to cancel an active cover setup.
 
 ## Limits
-Telegram bot file downloads are limited by Telegram's Bot API. This project currently accepts files up to 20 MB. It sends the finished audio as a document so Telegram does not re-encode or strip its embedded metadata.
+- Maximum input size: 20 MB per audio.
+- Maximum 30 audio files per batch; send larger collections in batches of 30.
+- The bot stores its cover and owner setting in `/app/data`.
+- Telegram Bot API download limits apply.
