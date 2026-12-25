@@ -2,6 +2,7 @@ import io
 import json
 import logging
 import os
+import subprocess
 import tempfile
 import threading
 import time
@@ -122,6 +123,38 @@ def embed_tags(audio_bytes, filename, cover_bytes):
             pass
 
 
+
+def convert_to_mp3(audio_bytes, filename):
+    """Convert non-MP3 input to MP3; keep existing MP3 audio unchanged."""
+    if Path(filename).suffix.lower() == ".mp3":
+        return audio_bytes
+    input_path = None
+    output_path = None
+    try:
+        with tempfile.NamedTemporaryFile(suffix=Path(filename).suffix.lower(), delete=False) as src:
+            input_path = Path(src.name)
+            src.write(audio_bytes)
+        with tempfile.NamedTemporaryFile(suffix=".mp3", delete=False) as dst:
+            output_path = Path(dst.name)
+        subprocess.run(
+            ["ffmpeg", "-y", "-i", str(input_path), "-vn", "-codec:a", "libmp3lame", "-q:a", "2", str(output_path)],
+            check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=600
+        )
+        return output_path.read_bytes()
+    except FileNotFoundError:
+        raise RuntimeError("MP3 conversion के लिए FFmpeg install करें: pkg install ffmpeg")
+    except subprocess.CalledProcessError as exc:
+        detail = exc.stderr.decode("utf-8", errors="ignore")[-300:]
+        raise RuntimeError("MP3 conversion failed: " + detail)
+    finally:
+        for path in (input_path, output_path):
+            if path:
+                try:
+                    path.unlink(missing_ok=True)
+                except OSError:
+                    pass
+
+
 def process_batch(chat_id, messages):
     if not COVER_FILE.exists():
         bot.send_message(chat_id, "पहले /setcover भेजकर cover photo सेट करें।")
@@ -153,8 +186,9 @@ def process_batch(chat_id, messages):
                         time.sleep(3 * (attempt + 1))
             if audio_bytes is None:
                 raise last_error or RuntimeError("Audio download failed")
-            result = embed_tags(audio_bytes, filename, cover)
-            out_name = f"{Path(filename).stem}_tagged{Path(filename).suffix}"
+            mp3_bytes = convert_to_mp3(audio_bytes, filename)
+            result = embed_tags(mp3_bytes, f"{Path(filename).stem}.mp3", cover)
+            out_name = f"{Path(filename).stem}_tagged.mp3"
             bot.send_document(chat_id, (out_name, io.BytesIO(result)), caption=f"✅ {out_name}\nTags: {FIXED_TAG}")
             done += 1
         except Exception as exc:
