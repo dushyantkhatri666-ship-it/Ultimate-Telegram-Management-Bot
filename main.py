@@ -167,7 +167,11 @@ def process_batch(chat_id, messages):
         media = message.audio or message.document
         if not media:
             continue
-        filename = get_media_filename(media)
+        try:
+            filename = get_media_filename(media)
+        except Exception as name_error:
+            bot.send_message(chat_id, f"❌ फ़ाइल का original format पता नहीं चला: {name_error}")
+            continue
         if media.file_size and media.file_size > MAX_BYTES:
             bot.send_message(chat_id, f"❌ {filename}: 20 MB से बड़ी है, छोड़ दी।")
             continue
@@ -217,10 +221,20 @@ def flush_batch(chat_id):
 
 @bot.message_handler(commands=["start"])
 def start(message):
+    # Clear any old persistent reply keyboard left by an earlier bot version.
+    remove_keyboard = telebot.types.ReplyKeyboardRemove(remove_keyboard=True)
     if COVER_FILE.exists() and load_settings().get("owner_id"):
-        bot.reply_to(message, "🎵 Audio Tag & Cover Bot तैयार है!\nएक साथ कई audio भेजें। सभी में वही cover और सभी tags में @Boss_king12 लगेगा।\nCover बदलने के लिए /setcover भेजें।")
+        bot.reply_to(
+            message,
+            "🎵 Audio Tag & Cover Bot तैयार है!\nAudio फ़ाइल भेजें; वही original format रखा जाएगा।\nCover बदलने के लिए /setcover भेजें।",
+            reply_markup=remove_keyboard,
+        )
     else:
-        bot.reply_to(message, "🎵 Audio Tag & Cover Bot\nपहली बार /setcover भेजकर cover photo सेट करें। फिर एक साथ audio भेजें।")
+        bot.reply_to(
+            message,
+            "🎵 Audio Tag & Cover Bot\nपहली बार /setcover भेजकर cover photo सेट करें। फिर audio फ़ाइल भेजें।",
+            reply_markup=remove_keyboard,
+        )
 
 
 @bot.message_handler(commands=["setcover"])
@@ -264,7 +278,11 @@ def receive_photo(message):
 @bot.message_handler(content_types=["audio", "document"])
 def receive_audio(message):
     media = message.audio or message.document
-    filename = get_media_filename(media)
+    try:
+        filename = get_media_filename(media)
+    except Exception as name_error:
+        bot.reply_to(message, f"❌ Original format नहीं मिला: {name_error}")
+        return
     if not Path(filename).suffix:
         bot.reply_to(message, "Audio को original file के रूप में भेजें ताकि उसका extension मिले।")
         return
