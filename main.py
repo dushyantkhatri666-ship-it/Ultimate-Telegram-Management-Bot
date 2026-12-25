@@ -13,6 +13,7 @@ from dotenv import load_dotenv
 from mutagen import File as MutagenFile
 from mutagen.id3 import ID3, ID3NoHeaderError, TIT2, TPE1, TALB, TCON, TCOM, APIC, COMM
 from mutagen.mp4 import MP4, MP4Cover
+from mutagen.mp3 import MP3
 from mutagen.flac import FLAC, Picture
 from mutagen.oggvorbis import OggVorbis
 from mutagen.oggopus import OggOpus
@@ -101,7 +102,21 @@ def embed_tags(audio_bytes, filename, cover_bytes):
         audio = MutagenFile(str(temp_path))
         if audio is None:
             raise ValueError("Audio file पढ़ी नहीं जा सकी।")
-        if ext == ".mp3":
+        # Detect the real audio container from its bytes; Telegram's filename/MIME can be misleading.
+        if isinstance(audio, MP3):
+            actual_ext = ".mp3"
+        elif isinstance(audio, MP4):
+            actual_ext = ext if ext in {".m4a", ".mp4", ".m4b"} else ".m4a"
+        elif isinstance(audio, FLAC):
+            actual_ext = ".flac"
+        elif isinstance(audio, OggOpus):
+            actual_ext = ".opus"
+        elif isinstance(audio, OggVorbis):
+            actual_ext = ".ogg"
+        else:
+            raise ValueError("Audio के असली bytes से supported format पहचान नहीं पाया।")
+
+        if isinstance(audio, MP3):
             try:
                 tags = ID3(str(temp_path))
             except ID3NoHeaderError:
@@ -145,7 +160,7 @@ def embed_tags(audio_bytes, filename, cover_bytes):
             audio.save()
         else:
             raise ValueError("यह audio format supported नहीं है।")
-        return temp_path.read_bytes()
+        return temp_path.read_bytes(), actual_ext
     finally:
         try:
             temp_path.unlink(missing_ok=True)
@@ -192,10 +207,10 @@ def process_batch(chat_id, messages):
                 raise last_error or RuntimeError("Audio download failed")
             if not audio_bytes:
                 raise RuntimeError("Telegram से डाउनलोड हुई audio खाली है। दोबारा भेजें।")
-            result = embed_tags(audio_bytes, filename, cover)
+            result, actual_ext = embed_tags(audio_bytes, filename, cover)
             if not result:
                 raise RuntimeError("Tagged audio खाली बनी है।")
-            out_name = f"{Path(filename).stem}_tagged{Path(filename).suffix.lower()}"
+            out_name = f"{Path(filename).stem}_tagged{actual_ext}"
             output_file = io.BytesIO(result)
             output_file.name = out_name
             output_file.seek(0)
