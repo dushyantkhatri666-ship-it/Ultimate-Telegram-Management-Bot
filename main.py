@@ -180,10 +180,14 @@ def process_batch(chat_id, messages):
                 if send_path.stat().st_size <= 0:
                     raise RuntimeError("MP3 output file is empty before Telegram upload.")
                 with send_path.open("rb") as output_file:
+                    # pyTelegramBotAPI expects a file-like object here, not a
+                    # (filename, file, mime) tuple. The tuple can be treated as
+                    # an empty upload on some versions.
                     bot.send_document(
                         chat_id,
-                        (out_name, output_file, "audio/mpeg"),
+                        output_file,
                         caption=f"✅ {out_name}\nTags: {FIXED_TAG}",
+                        visible_file_name=out_name,
                     )
             finally:
                 send_path.unlink(missing_ok=True)
