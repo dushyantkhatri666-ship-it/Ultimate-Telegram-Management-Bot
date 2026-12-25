@@ -2,7 +2,6 @@ import io
 import json
 import logging
 import os
-import subprocess
 import tempfile
 import threading
 import time
@@ -124,36 +123,6 @@ def embed_tags(audio_bytes, filename, cover_bytes):
 
 
 
-def convert_to_mp3(audio_bytes, filename):
-    """Convert non-MP3 input to MP3; keep existing MP3 audio unchanged."""
-    if Path(filename).suffix.lower() == ".mp3":
-        return audio_bytes
-    input_path = None
-    output_path = None
-    try:
-        with tempfile.NamedTemporaryFile(suffix=Path(filename).suffix.lower(), delete=False) as src:
-            input_path = Path(src.name)
-            src.write(audio_bytes)
-        with tempfile.NamedTemporaryFile(suffix=".mp3", delete=False) as dst:
-            output_path = Path(dst.name)
-        subprocess.run(
-            ["ffmpeg", "-y", "-i", str(input_path), "-vn", "-codec:a", "libmp3lame", "-q:a", "2", str(output_path)],
-            check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=600
-        )
-        return output_path.read_bytes()
-    except FileNotFoundError:
-        raise RuntimeError("MP3 conversion के लिए FFmpeg install करें: pkg install ffmpeg")
-    except subprocess.CalledProcessError as exc:
-        detail = exc.stderr.decode("utf-8", errors="ignore")[-300:]
-        raise RuntimeError("MP3 conversion failed: " + detail)
-    finally:
-        for path in (input_path, output_path):
-            if path:
-                try:
-                    path.unlink(missing_ok=True)
-                except OSError:
-                    pass
-
 
 def process_batch(chat_id, messages):
     if not COVER_FILE.exists():
@@ -188,13 +157,10 @@ def process_batch(chat_id, messages):
                 raise last_error or RuntimeError("Audio download failed")
             if not audio_bytes:
                 raise RuntimeError("Telegram से डाउनलोड हुई audio खाली है। दोबारा भेजें।")
-            mp3_bytes = convert_to_mp3(audio_bytes, filename)
-            if not mp3_bytes:
-                raise RuntimeError("MP3 conversion ने खाली फाइल बनाई।")
-            result = embed_tags(mp3_bytes, f"{Path(filename).stem}.mp3", cover)
+            result = embed_tags(audio_bytes, filename, cover)
             if not result:
-                raise RuntimeError("Tagged MP3 खाली बनी है।")
-            out_name = f"{Path(filename).stem}_tagged.mp3"
+                raise RuntimeError("Tagged audio खाली बनी है।")
+            out_name = f"{Path(filename).stem}_tagged{Path(filename).suffix.lower()}"
             output_file = io.BytesIO(result)
             output_file.name = out_name
             output_file.seek(0)
