@@ -11,7 +11,7 @@ import telebot
 from telebot import apihelper
 from dotenv import load_dotenv
 from mutagen import File as MutagenFile
-from mutagen.id3 import ID3, ID3NoHeaderError, TIT2, TPE1, TALB, TCON, APIC, COMM
+from mutagen.id3 import ID3, ID3NoHeaderError, TIT2, TPE1, TALB, TCON, TCOM, APIC, COMM
 from mutagen.mp4 import MP4, MP4Cover
 from mutagen.flac import FLAC, Picture
 from mutagen.oggvorbis import OggVorbis
@@ -77,12 +77,13 @@ def embed_tags(audio_bytes, filename, cover_bytes):
                 tags = ID3(str(temp_path))
             except ID3NoHeaderError:
                 tags = ID3()
-            for frame in ("TIT2", "TPE1", "TALB", "TCON", "APIC", "COMM"):
+            for frame in ("TIT2", "TPE1", "TALB", "TCON", "TCOM", "APIC", "COMM"):
                 tags.delall(frame)
             tags.add(TIT2(encoding=3, text=FIXED_TAG))
             tags.add(TPE1(encoding=3, text=FIXED_TAG))
             tags.add(TALB(encoding=3, text=FIXED_TAG))
             tags.add(TCON(encoding=3, text=FIXED_TAG))
+            tags.add(TCOM(encoding=3, text=FIXED_TAG))
             tags.add(COMM(encoding=3, lang="eng", desc="", text=FIXED_TAG))
             tags.add(APIC(encoding=3, mime="image/jpeg", type=3, desc="Cover", data=cover_bytes))
             tags.save(str(temp_path), v2_version=3)
@@ -91,11 +92,12 @@ def embed_tags(audio_bytes, filename, cover_bytes):
             audio["\xa9ART"] = [FIXED_TAG]
             audio["\xa9alb"] = [FIXED_TAG]
             audio["\xa9gen"] = [FIXED_TAG]
+            audio["\xa9wrt"] = [FIXED_TAG]
             audio["\xa9cmt"] = [FIXED_TAG]
             audio["covr"] = [MP4Cover(cover_bytes, imageformat=MP4Cover.FORMAT_JPEG)]
             audio.save()
         elif isinstance(audio, FLAC):
-            for key in ("title", "artist", "album", "genre", "comment"):
+            for key in ("title", "artist", "album", "genre", "comment", "composer"):
                 audio[key] = [FIXED_TAG]
             pic = Picture()
             pic.data, pic.type, pic.mime, pic.desc = cover_bytes, 3, "image/jpeg", "Cover"
