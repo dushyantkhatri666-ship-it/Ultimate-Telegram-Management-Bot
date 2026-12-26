@@ -3,6 +3,7 @@ import json
 import logging
 import os
 import shutil
+import sqlite3
 import subprocess
 import tempfile
 import threading
@@ -28,8 +29,8 @@ DATA_DIR = Path(os.getenv("DATA_DIR", str(Path.home() / "audio-tag-bot" / "data"
 SETTINGS_FILE = DATA_DIR / "settings.json"
 COVER_FILE = DATA_DIR / "cover.jpg"
 FIXED_TAG = "@Boss_king12"
-BATCH_DELAY = 2.5
-MAX_BATCH = 30
+BATCH_DELAY = 2.0
+DB_FILE = DATA_DIR / "audio_history.sqlite3"
 
 if not TOKEN:
     raise RuntimeError("BOT_TOKEN environment variable सेट करें।")
@@ -44,6 +45,57 @@ lock = threading.Lock()
 pending = {}
 timers = {}
 waiting_cover = set()
+
+
+def db_connect():
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(DB_FILE, timeout=30)
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS audio_history (
+            chat_id INTEGER NOT NULL,
+            message_id INTEGER NOT NULL,
+            filename TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'received',
+            received_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            PRIMARY KEY (chat_id, message_id)
+        )
+    """)
+    return conn
+
+
+def record_received(message, filename):
+    with db_connect() as conn:
+        conn.execute(
+            "INSERT OR IGNORE INTO audio_history (chat_id, message_id, filename, status) VALUES (?, ?, ?, 'received')",
+            (message.chat.id, message.message_id, filename),
+        )
+
+
+def update_audio_status(message, status):
+    media = message.audio or message.document
+    filename = get_media_filename(media) if media else "unknown"
+    with db_connect() as conn:
+        conn.execute(
+            """INSERT INTO audio_history (chat_id, message_id, filename, status)
+               VALUES (?, ?, ?, ?)
+               ON CONFLICT(chat_id, message_id) DO UPDATE SET
+               status=excluded.status, updated_at=CURRENT_TIMESTAMP""",
+            (message.chat.id, message.message_id, filename, status),
+        )
+
+
+def get_audio_totals(chat_id):
+    with db_connect() as conn:
+        row = conn.execute(
+            """SELECT COUNT(*),
+                      SUM(CASE WHEN status='done' THEN 1 ELSE 0 END),
+                      SUM(CASE WHEN status='failed' THEN 1 ELSE 0 END),
+                      SUM(CASE WHEN status='received' THEN 1 ELSE 0 END)
+               FROM audio_history WHERE chat_id=?""",
+            (chat_id,),
+        ).fetchone()
+    return tuple(int(value or 0) for value in row)
 
 
 def load_settings():
@@ -134,19 +186,25 @@ def process_batch(chat_id, messages):
         bot.send_message(chat_id, "पहले /setcover भेजकर cover photo सेट करें।")
         return
     cover = COVER_FILE.read_bytes()
-    batch = messages[:MAX_BATCH]
-    bot.send_message(chat_id, f"⏳ {len(batch)} audio मिलीं। एक-एक करके process कर रहा हूँ…")
+    batch = list(messages)
+    total = len(batch)
+    bot.send_message(chat_id, f"⏳ कुल {total} audio मिलीं। सभी को क्रम से process कर रहा हूँ…")
     done = 0
-    for message in batch:
+    failed = 0
+    for index, message in enumerate(batch, start=1):
         media = message.audio or message.document
         if not media:
             continue
         try:
             filename = get_media_filename(media)
         except Exception as name_error:
+            failed += 1
+            update_audio_status(message, "failed")
             bot.send_message(chat_id, f"❌ फ़ाइल का original format पता नहीं चला: {name_error}")
             continue
         if media.file_size and media.file_size > MAX_BYTES:
+            failed += 1
+            update_audio_status(message, "failed")
             bot.send_message(chat_id, f"❌ {filename}: 20 MB से बड़ी है, छोड़ दी।")
             continue
         try:
@@ -212,13 +270,20 @@ def process_batch(chat_id, messages):
                         thumbnail=thumb_file,
                     )
             done += 1
+            update_audio_status(message, "done")
         except Exception as exc:
+            failed += 1
+            update_audio_status(message, "failed")
             logging.exception("Failed processing %s", filename)
             bot.send_message(chat_id, f"❌ {filename}: process नहीं हो सकी ({str(exc)[:200]})")
-    extra = max(0, len(messages) - MAX_BATCH)
-    summary = f"✅ पूरा हुआ: {done}/{len(batch)} audio"
-    if extra:
-        summary += f"\nबाकी {extra} files limit से अधिक थीं। 30-30 करके भेजें।"
+        if index % 5 == 0 or index == total:
+            bot.send_message(chat_id, f"📊 इस बैच की प्रगति: {index}/{total} | सफल: {done} | असफल: {failed}")
+    received_all, total_done, total_failed, queued = get_audio_totals(chat_id)
+    summary = (
+        f"✅ बैच पूरा हुआ: {total}/{total} audio\n"
+        f"इस बैच में सफल: {done}\nइस बैच में असफल: {failed}\n"
+        f"📚 अब तक का रिकॉर्ड: प्राप्त {received_all} | सफल {total_done} | असफल {total_failed} | बाकी {queued}"
+    )
     bot.send_message(chat_id, summary)
 
 
@@ -301,6 +366,7 @@ def receive_audio(message):
         bot.reply_to(message, "अधिकतम 20 MB की audio भेजें।")
         return
     chat_id = message.chat.id
+    record_received(message, filename)
     with lock:
         pending.setdefault(chat_id, []).append(message)
         old_timer = timers.get(chat_id)
