@@ -74,7 +74,7 @@ def record_received(message, filename):
 
 def update_audio_status(message, status):
     media = message.audio or message.document
-    filename = get_media_filename(media) if media else "unknown"
+    filename = (safe_filename(getattr(media, "file_name", None)) or "unknown") if media else "unknown"
     with db_connect() as conn:
         conn.execute(
             """INSERT INTO audio_history (chat_id, message_id, filename, status)
