@@ -174,16 +174,42 @@ def process_batch(chat_id, messages):
             # intended filename on disk so Telegram receives a proper MP3 name.
             with tempfile.TemporaryDirectory(prefix="audio_send_") as send_dir:
                 send_path = Path(send_dir) / out_name
+                thumb_path = Path(send_dir) / "cover_thumb.jpg"
                 send_path.write_bytes(result)
                 if send_path.stat().st_size <= 0:
                     raise RuntimeError("MP3 output file is empty before Telegram upload.")
-                with send_path.open("rb") as output_file:
+
+                # Telegram's player thumbnail is separate from the MP3's
+                # embedded ID3 cover. Build a small JPEG from the user's
+                # saved cover and send it explicitly.
+                ffmpeg = shutil.which("ffmpeg")
+                thumb_cmd = [
+                    ffmpeg, "-hide_banner", "-loglevel", "error", "-y",
+                    "-i", str(COVER_FILE), "-vf",
+                    "scale=320:320:force_original_aspect_ratio=decrease",
+                    "-frames:v", "1", "-q:v", "7", str(thumb_path),
+                ]
+                thumb_result = subprocess.run(
+                    thumb_cmd, capture_output=True, text=True, timeout=60
+                )
+                if (thumb_result.returncode != 0 or not thumb_path.exists()
+                        or thumb_path.stat().st_size == 0
+                        or thumb_path.stat().st_size > 200 * 1024):
+                    detail = (thumb_result.stderr or "Thumbnail बनाने में समस्या").strip()[-200:]
+                    raise RuntimeError(f"Cover thumbnail तैयार नहीं हुई: {detail}")
+
+                # Read duration from the finished MP3, not the original
+                # container, and pass it explicitly to Telegram.
+                duration_seconds = max(1, int(round(MP3(str(send_path)).info.length)))
+                with send_path.open("rb") as output_file, thumb_path.open("rb") as thumb_file:
                     bot.send_audio(
                         chat_id,
                         output_file,
                         caption=f"✅ {out_name}\nTag: {FIXED_TAG}",
+                        duration=duration_seconds,
                         title=FIXED_TAG,
                         performer=FIXED_TAG,
+                        thumbnail=thumb_file,
                     )
             done += 1
         except Exception as exc:
